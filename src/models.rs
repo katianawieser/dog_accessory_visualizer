@@ -1,12 +1,15 @@
 //! Domain models.
 //!
-//! Three ideas carry the whole app:
+//! Four ideas carry the whole app:
 //! - A **template** is what the maker draws once: a canvas plus a list of
 //!   *pieces* (simple shapes: rectangles, rounded tips, triangles, circles).
 //! - A **zone** is a part of the product the customer gets to color, like
 //!   "Strap" or "Tip". Several pieces can share one zone (a collar's strap and
 //!   its pointed end are one zone), and some pieces have a *fixed* color
-//!   instead (rivets, hardware), so the customer can't paint them.
+//!   instead (holes, stitching), so the customer can't paint them.
+//! - A **palette** is a named set of swatches. Each zone takes its colors
+//!   from one palette, so a strap offers the biothane colors while the
+//!   hardware zone (clip, D-ring, rivets) offers only metal finishes.
 //! - A **design** is one customer's choices: which swatch goes in which zone.
 //!
 //! Single color vs. two tone is therefore not a special case: a single color
@@ -18,6 +21,31 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+
+// ---------------------------------------------------------------------------
+// IDs
+// ---------------------------------------------------------------------------
+
+// "Newtypes" instead of bare integers, as in Munchiko: the compiler stops us
+// passing a swatch id where a template id is expected. The models themselves
+// don't carry ids (demo data and tests build them without a database); the
+// repository hands back `Saved { id, item }` when an id is needed.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PaletteId(pub i64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SwatchId(pub i64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TemplateId(pub i64);
+
+/// Something loaded from the database, with the id it's stored under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Saved<I, T> {
+    pub id: I,
+    pub item: T,
+}
 
 // ---------------------------------------------------------------------------
 // Colors
@@ -63,23 +91,55 @@ impl fmt::Display for Hex {
     }
 }
 
-/// A color the maker sells: a name customers will see and its shade.
+/// Whether a color can be ordered right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Availability {
+    Available,
+    /// Still offered, but the customer should check before counting on it.
+    Limited,
+    /// Shown to the maker, not offered to customers.
+    OutOfStock,
+}
+
+/// A color the maker sells: a name customers will see, its shade, and
+/// whether it's in stock.
 ///
-/// A photo of the real material (for its texture) is planned for M3; until
-/// then a swatch is drawn as a flat color.
+/// A photo of the real material (for its texture, and to take the hex from
+/// the real thing instead of a printed chart) is planned for M3.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Swatch {
     pub name: String,
     pub hex: Hex,
+    pub availability: Availability,
 }
 
 impl Swatch {
+    /// An available swatch.
     pub fn new(name: &str, hex: &str) -> Result<Swatch, ModelError> {
         Ok(Swatch {
             name: name.trim().to_string(),
             hex: Hex::parse(hex)?,
+            availability: Availability::Available,
         })
     }
+}
+
+/// A named set of swatches: "Biothane", "Hardware finish".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Palette {
+    pub name: String,
+    pub swatches: Vec<Swatch>,
+}
+
+impl Palette {
+    pub fn swatch(&self, name: &str) -> Option<&Swatch> {
+        self.swatches.iter().find(|s| same_name(&s.name, name))
+    }
+}
+
+/// The palette with this name, ignoring case.
+pub fn find_palette<'a>(palettes: &'a [Palette], name: &str) -> Option<&'a Palette> {
+    palettes.iter().find(|p| same_name(&p.name, name))
 }
 
 // ---------------------------------------------------------------------------
@@ -176,7 +236,7 @@ pub enum Fill {
     /// The customer chooses: the piece takes the swatch picked for this zone
     /// (by the zone's name).
     Zone(String),
-    /// Always this color: rivets, hardware, stitching.
+    /// Always this color: holes, stitching, parts that never change.
     Fixed(Hex),
 }
 
@@ -188,10 +248,21 @@ pub struct Piece {
     pub fill: Fill,
 }
 
-/// A part of the product the customer colors, like "Strap" or "Tip".
+/// A part of the product the customer colors, like "Strap" or "Tip", and
+/// the palette (by name) its colors come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Zone {
     pub name: String,
+    pub palette: String,
+}
+
+impl Zone {
+    pub fn new(name: &str, palette: &str) -> Zone {
+        Zone {
+            name: name.to_string(),
+            palette: palette.to_string(),
+        }
+    }
 }
 
 /// A product shape drawn by the maker. Pieces are drawn in list order, so a
@@ -213,6 +284,7 @@ pub enum TemplateProblem {
     NoZones,
     ZoneWithoutName,
     DuplicateZone(String),
+    UnknownPalette { zone: String, palette: String },
     UnusedZone(String),
     UnknownZone { piece: String, zone: String },
     ZeroSize(String),
@@ -229,9 +301,16 @@ impl fmt::Display for TemplateProblem {
             NoZones => write!(f, "Add at least one part the customer can color."),
             ZoneWithoutName => write!(f, "Every colorable part needs a name."),
             DuplicateZone(z) => write!(f, "There are two parts called \"{z}\"."),
+            UnknownPalette { zone, palette } => write!(
+                f,
+                "\"{zone}\" takes its colors from \"{palette}\", which doesn't exist."
+            ),
             UnusedZone(z) => write!(f, "No shape uses the part \"{z}\"."),
             UnknownZone { piece, zone } => {
-                write!(f, "\"{piece}\" uses the part \"{zone}\", which doesn't exist.")
+                write!(
+                    f,
+                    "\"{piece}\" uses the part \"{zone}\", which doesn't exist."
+                )
             }
             ZeroSize(p) => write!(f, "\"{p}\" has no size."),
             OutsideCanvas(p) => write!(f, "\"{p}\" goes past the edge of the canvas."),
@@ -249,7 +328,8 @@ impl Template {
     }
 
     /// Every problem at once (not just the first), so a form can show them all.
-    pub fn problems(&self) -> Vec<TemplateProblem> {
+    /// `palettes` are the ones that exist, to check each zone's palette.
+    pub fn problems(&self, palettes: &[Palette]) -> Vec<TemplateProblem> {
         use TemplateProblem::*;
         let mut found = Vec::new();
         if self.name.trim().is_empty() {
@@ -263,7 +343,7 @@ impl Template {
         }
 
         // Zone names: present and unique (ignoring case and spaces, so "Tip"
-        // and "tip " count as the same part).
+        // and "tip " count as the same part). Each palette must exist.
         let mut seen: Vec<&str> = Vec::new();
         for zone in &self.zones {
             let name = zone.name.trim();
@@ -273,6 +353,12 @@ impl Template {
                 found.push(DuplicateZone(name.to_string()));
             } else {
                 seen.push(name);
+            }
+            if find_palette(palettes, &zone.palette).is_none() {
+                found.push(UnknownPalette {
+                    zone: name.to_string(),
+                    palette: zone.palette.clone(),
+                });
             }
         }
 
@@ -311,7 +397,7 @@ impl Template {
 }
 
 /// Names compare ignoring case and surrounding spaces.
-fn same_name(a: &str, b: &str) -> bool {
+pub fn same_name(a: &str, b: &str) -> bool {
     a.trim().eq_ignore_ascii_case(b.trim())
 }
 
@@ -322,8 +408,8 @@ fn same_name(a: &str, b: &str) -> bool {
 /// A customer's color choices for one template: zone name → swatch name.
 ///
 /// Stored by name so a design reads like the order note it becomes
-/// ("Strap: Juniper, Tip: Lilac"). When designs are saved (M2) they'll point
-/// at database ids instead, so renaming a color doesn't break them.
+/// ("Strap: Juniper, Tip: Lilac"). Saved designs (M7) will need something
+/// sturdier, so renaming a color doesn't break them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Design {
     // BTreeMap keeps a stable order, which keeps output and tests predictable.
@@ -336,56 +422,75 @@ impl Design {
     }
 
     /// The customer taps a swatch, then a part: color that zone.
-    /// Painting a zone again replaces its color.
+    /// Painting a zone again replaces its color. Refused when the color isn't
+    /// in that zone's palette, or is out of stock.
     pub fn paint(
         &mut self,
         template: &Template,
-        palette: &[Swatch],
+        palettes: &[Palette],
         zone: &str,
         swatch: &str,
     ) -> Result<(), ModelError> {
         let zone = template
             .zone(zone)
             .ok_or_else(|| ModelError::UnknownZone(zone.to_string()))?;
-        let swatch = find_swatch(palette, swatch)
-            .ok_or_else(|| ModelError::UnknownSwatch(swatch.to_string()))?;
-        self.choices
-            .insert(zone.name.clone(), swatch.name.clone());
+        let palette = find_palette(palettes, &zone.palette)
+            .ok_or_else(|| ModelError::UnknownPalette(zone.palette.clone()))?;
+        let swatch = palette
+            .swatch(swatch)
+            .ok_or_else(|| ModelError::NotOffered {
+                zone: zone.name.clone(),
+                swatch: swatch.to_string(),
+            })?;
+        if swatch.availability == Availability::OutOfStock {
+            return Err(ModelError::OutOfStock(swatch.name.clone()));
+        }
+        self.choices.insert(zone.name.clone(), swatch.name.clone());
         Ok(())
     }
 
-    /// The swatch chosen for a zone, if any.
-    pub fn swatch_for<'a>(&self, zone: &str, palette: &'a [Swatch]) -> Option<&'a Swatch> {
+    /// The swatch chosen for a zone, if any (looked up in the zone's palette).
+    pub fn swatch_for<'a>(
+        &self,
+        template: &Template,
+        palettes: &'a [Palette],
+        zone: &str,
+    ) -> Option<&'a Swatch> {
+        let zone = template.zone(zone)?;
         let chosen = self
             .choices
             .iter()
-            .find(|(z, _)| same_name(z, zone))
+            .find(|(z, _)| same_name(z, &zone.name))
             .map(|(_, s)| s)?;
-        find_swatch(palette, chosen)
+        find_palette(palettes, &zone.palette)?.swatch(chosen)
     }
 
     /// Each zone in the template's order with its chosen color (or none yet):
-    /// the list shown beside the picture and copied into an order.
+    /// the list shown beside the picture and copied into an order. A chosen
+    /// swatch carries its availability, so "limited" can be flagged.
     pub fn summary<'a>(
         &self,
         template: &'a Template,
-        palette: &'a [Swatch],
+        palettes: &'a [Palette],
     ) -> Vec<(&'a str, Option<&'a Swatch>)> {
         template
             .zones
             .iter()
-            .map(|z| (z.name.as_str(), self.swatch_for(&z.name, palette)))
+            .map(|z| {
+                (
+                    z.name.as_str(),
+                    self.swatch_for(template, palettes, &z.name),
+                )
+            })
             .collect()
     }
 
     /// True once every zone has a color.
-    pub fn is_complete(&self, template: &Template, palette: &[Swatch]) -> bool {
-        self.summary(template, palette).iter().all(|(_, s)| s.is_some())
+    pub fn is_complete(&self, template: &Template, palettes: &[Palette]) -> bool {
+        self.summary(template, palettes)
+            .iter()
+            .all(|(_, s)| s.is_some())
     }
-}
-
-fn find_swatch<'a>(palette: &'a [Swatch], name: &str) -> Option<&'a Swatch> {
-    palette.iter().find(|s| same_name(&s.name, name))
 }
 
 // ---------------------------------------------------------------------------
@@ -396,7 +501,9 @@ fn find_swatch<'a>(palette: &'a [Swatch], name: &str) -> Option<&'a Swatch> {
 pub enum ModelError {
     BadHex(String),
     UnknownZone(String),
-    UnknownSwatch(String),
+    UnknownPalette(String),
+    NotOffered { zone: String, swatch: String },
+    OutOfStock(String),
 }
 
 impl fmt::Display for ModelError {
@@ -404,7 +511,11 @@ impl fmt::Display for ModelError {
         match self {
             ModelError::BadHex(s) => write!(f, "\"{s}\" isn't a color like #1f6f5c."),
             ModelError::UnknownZone(z) => write!(f, "There's no part called \"{z}\"."),
-            ModelError::UnknownSwatch(s) => write!(f, "There's no color called \"{s}\"."),
+            ModelError::UnknownPalette(p) => write!(f, "There's no palette called \"{p}\"."),
+            ModelError::NotOffered { zone, swatch } => {
+                write!(f, "\"{swatch}\" isn't one of the colors for {zone}.")
+            }
+            ModelError::OutOfStock(s) => write!(f, "{s} is out of stock."),
         }
     }
 }
@@ -430,25 +541,44 @@ mod tests {
             name: "Test strap".into(),
             width: 100,
             height: 300,
-            zones: vec![Zone { name: "Strap".into() }, Zone { name: "Tip".into() }],
+            zones: vec![Zone::new("Strap", "Biothane"), Zone::new("Tip", "biothane")],
             pieces: vec![
                 Piece {
                     label: "Strap".into(),
-                    shape: Shape::Rect { x: 40, y: 0, w: 20, h: 300 },
+                    shape: Shape::Rect {
+                        x: 40,
+                        y: 0,
+                        w: 20,
+                        h: 300,
+                    },
                     fill: Fill::Zone("Strap".into()),
                 },
                 Piece {
                     label: "Tip".into(),
-                    shape: Shape::RoundedEnd { x: 40, y: 0, w: 20, h: 60, end: Side::Bottom },
+                    shape: Shape::RoundedEnd {
+                        x: 40,
+                        y: 0,
+                        w: 20,
+                        h: 60,
+                        end: Side::Bottom,
+                    },
                     fill: Fill::Zone("tip".into()), // case doesn't matter
                 },
                 Piece {
-                    label: "Rivet".into(),
-                    shape: Shape::Circle { cx: 50, cy: 20, r: 4 },
-                    fill: Fill::Fixed(hex("#b8a06a")),
+                    label: "Hole".into(),
+                    shape: Shape::Circle {
+                        cx: 50,
+                        cy: 200,
+                        r: 4,
+                    },
+                    fill: Fill::Fixed(hex("#2b2b2b")),
                 },
             ],
         }
+    }
+
+    fn problems(t: &Template) -> Vec<TemplateProblem> {
+        t.problems(&demo::palettes())
     }
 
     #[test]
@@ -467,13 +597,13 @@ mod tests {
 
     #[test]
     fn valid_template_has_no_problems() {
-        assert_eq!(strap().problems(), vec![]);
+        assert_eq!(problems(&strap()), vec![]);
     }
 
     #[test]
     fn example_templates_are_valid() {
         for t in demo::templates() {
-            assert_eq!(t.problems(), vec![], "{} has problems", t.name);
+            assert_eq!(problems(&t), vec![], "{} has problems", t.name);
         }
     }
 
@@ -482,36 +612,66 @@ mod tests {
         let mut t = strap();
         t.pieces[1].fill = Fill::Zone("Keeper".into());
         assert_eq!(
-            t.problems(),
+            problems(&t),
             vec![
-                TemplateProblem::UnknownZone { piece: "Tip".into(), zone: "Keeper".into() },
+                TemplateProblem::UnknownZone {
+                    piece: "Tip".into(),
+                    zone: "Keeper".into()
+                },
                 TemplateProblem::UnusedZone("Tip".into()),
             ]
         );
     }
 
     #[test]
+    fn zone_palette_must_exist() {
+        let mut t = strap();
+        t.zones[1].palette = "Leather".into();
+        assert_eq!(
+            problems(&t),
+            vec![TemplateProblem::UnknownPalette {
+                zone: "Tip".into(),
+                palette: "Leather".into()
+            }]
+        );
+    }
+
+    #[test]
     fn duplicate_zone_names_ignore_case() {
         let mut t = strap();
-        t.zones.push(Zone { name: " strap".into() });
-        assert!(t.problems().contains(&TemplateProblem::DuplicateZone("strap".into())));
+        t.zones.push(Zone::new(" strap", "Biothane"));
+        assert!(problems(&t).contains(&TemplateProblem::DuplicateZone("strap".into())));
     }
 
     #[test]
     fn shapes_must_fit_and_have_size() {
         let mut t = strap();
-        t.pieces[0].shape = Shape::Rect { x: 40, y: 0, w: 20, h: 301 };
-        t.pieces[2].shape = Shape::Circle { cx: 3, cy: 20, r: 4 }; // pokes out the left
+        t.pieces[0].shape = Shape::Rect {
+            x: 40,
+            y: 0,
+            w: 20,
+            h: 301,
+        };
+        t.pieces[2].shape = Shape::Circle {
+            cx: 3,
+            cy: 20,
+            r: 4,
+        }; // pokes out the left
         t.pieces.push(Piece {
             label: "Nothing".into(),
-            shape: Shape::Rect { x: 0, y: 0, w: 0, h: 10 },
+            shape: Shape::Rect {
+                x: 0,
+                y: 0,
+                w: 0,
+                h: 10,
+            },
             fill: Fill::Zone("Strap".into()),
         });
         assert_eq!(
-            t.problems(),
+            problems(&t),
             vec![
                 TemplateProblem::OutsideCanvas("Strap".into()),
-                TemplateProblem::OutsideCanvas("Rivet".into()),
+                TemplateProblem::OutsideCanvas("Hole".into()),
                 TemplateProblem::ZeroSize("Nothing".into()),
             ]
         );
@@ -521,62 +681,129 @@ mod tests {
     fn rounded_tip_needs_room_for_its_half_circle() {
         let mut t = strap();
         // 20 wide → the half circle is 10 long, so 10 is fine and 9 isn't.
-        t.pieces[1].shape = Shape::RoundedEnd { x: 40, y: 0, w: 20, h: 10, end: Side::Bottom };
-        assert_eq!(t.problems(), vec![]);
-        t.pieces[1].shape = Shape::RoundedEnd { x: 40, y: 0, w: 20, h: 9, end: Side::Bottom };
-        assert_eq!(t.problems(), vec![TemplateProblem::TipTooShort("Tip".into())]);
+        t.pieces[1].shape = Shape::RoundedEnd {
+            x: 40,
+            y: 0,
+            w: 20,
+            h: 10,
+            end: Side::Bottom,
+        };
+        assert_eq!(problems(&t), vec![]);
+        t.pieces[1].shape = Shape::RoundedEnd {
+            x: 40,
+            y: 0,
+            w: 20,
+            h: 9,
+            end: Side::Bottom,
+        };
+        assert_eq!(
+            problems(&t),
+            vec![TemplateProblem::TipTooShort("Tip".into())]
+        );
     }
 
     #[test]
     fn empty_template_lists_every_problem() {
-        let t = Template { name: " ".into(), width: 0, height: 10, zones: vec![], pieces: vec![] };
+        let t = Template {
+            name: " ".into(),
+            width: 0,
+            height: 10,
+            zones: vec![],
+            pieces: vec![],
+        };
         assert_eq!(
-            t.problems(),
-            vec![TemplateProblem::NoName, TemplateProblem::EmptyCanvas, TemplateProblem::NoZones]
+            problems(&t),
+            vec![
+                TemplateProblem::NoName,
+                TemplateProblem::EmptyCanvas,
+                TemplateProblem::NoZones
+            ]
         );
     }
 
     #[test]
     fn painting_fills_zones_in_template_order() {
         let t = strap();
-        let palette = demo::palette();
+        let palettes = demo::palettes();
         let mut d = Design::new();
-        assert!(!d.is_complete(&t, &palette));
+        assert!(!d.is_complete(&t, &palettes));
 
-        d.paint(&t, &palette, "tip", "lilac").unwrap();
-        d.paint(&t, &palette, "Strap", "Juniper").unwrap();
+        d.paint(&t, &palettes, "tip", "lilac").unwrap();
+        d.paint(&t, &palettes, "Strap", "Juniper").unwrap();
         let names: Vec<_> = d
-            .summary(&t, &palette)
+            .summary(&t, &palettes)
             .into_iter()
             .map(|(zone, s)| (zone, s.map(|s| s.name.as_str())))
             .collect();
         // Template order (Strap, Tip), names as the template and palette spell them.
-        assert_eq!(names, vec![("Strap", Some("Juniper")), ("Tip", Some("Lilac"))]);
-        assert!(d.is_complete(&t, &palette));
+        assert_eq!(
+            names,
+            vec![("Strap", Some("Juniper")), ("Tip", Some("Lilac"))]
+        );
+        assert!(d.is_complete(&t, &palettes));
     }
 
     #[test]
     fn painting_again_replaces_the_color() {
         let t = strap();
-        let palette = demo::palette();
+        let palettes = demo::palettes();
         let mut d = Design::new();
-        d.paint(&t, &palette, "Tip", "Lilac").unwrap();
-        d.paint(&t, &palette, "TIP", "Marigold").unwrap();
-        assert_eq!(d.swatch_for("Tip", &palette).unwrap().name, "Marigold");
+        d.paint(&t, &palettes, "Tip", "Lilac").unwrap();
+        d.paint(&t, &palettes, "TIP", "Marigold").unwrap();
+        assert_eq!(d.swatch_for(&t, &palettes, "Tip").unwrap().name, "Marigold");
+    }
+
+    #[test]
+    fn a_zone_only_offers_its_own_palette() {
+        let t = &demo::templates()[1]; // two tone leash: Strap, Tip, Hardware
+        let palettes = demo::palettes();
+        let mut d = Design::new();
+        d.paint(t, &palettes, "Hardware", "Brass").unwrap();
+        assert_eq!(
+            d.paint(t, &palettes, "Strap", "Brass"),
+            Err(ModelError::NotOffered {
+                zone: "Strap".into(),
+                swatch: "Brass".into()
+            })
+        );
+        assert_eq!(
+            d.paint(t, &palettes, "Hardware", "Lilac"),
+            Err(ModelError::NotOffered {
+                zone: "Hardware".into(),
+                swatch: "Lilac".into()
+            })
+        );
+    }
+
+    #[test]
+    fn out_of_stock_is_refused_and_limited_is_flagged() {
+        let t = strap();
+        let palettes = demo::palettes();
+        let mut d = Design::new();
+        assert_eq!(
+            d.paint(&t, &palettes, "Strap", "Rose"),
+            Err(ModelError::OutOfStock("Rose".into()))
+        );
+        d.paint(&t, &palettes, "Strap", "Berry").unwrap();
+        let (_, chosen) = d.summary(&t, &palettes)[0];
+        assert_eq!(chosen.unwrap().availability, Availability::Limited);
     }
 
     #[test]
     fn painting_unknown_things_is_refused() {
         let t = strap();
-        let palette = demo::palette();
+        let palettes = demo::palettes();
         let mut d = Design::new();
         assert_eq!(
-            d.paint(&t, &palette, "Handle", "Lilac"),
+            d.paint(&t, &palettes, "Handle", "Lilac"),
             Err(ModelError::UnknownZone("Handle".into()))
         );
         assert_eq!(
-            d.paint(&t, &palette, "Tip", "Plaid"),
-            Err(ModelError::UnknownSwatch("Plaid".into()))
+            d.paint(&t, &palettes, "Tip", "Plaid"),
+            Err(ModelError::NotOffered {
+                zone: "Tip".into(),
+                swatch: "Plaid".into()
+            })
         );
         assert_eq!(d, Design::new(), "a refused paint changes nothing");
     }

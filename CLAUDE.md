@@ -43,8 +43,10 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
 - **Maker builds templates with a form + live SVG preview**: parts from a
   fixed set of shapes, sizes and positions in number fields; geometry and
   validation in Rust. (Drag-to-move could come later as presentation only.)
-- **Swatch = name + hex, with an optional photo** of the real material for its
-  texture.
+- **Swatch = name + hex + availability, with an optional photo** of the real
+  material (texture, and to set the hex from the real thing).
+- **Palettes:** swatches belong to a named palette; each zone offers one
+  palette ("Biothane" for straps, "Hardware finish" for clip/D-ring/rivets).
 - Model: a `Template` has `zones` (what the customer colors: "Strap", "Tip")
   and `pieces` (shapes drawn in order, later on top). A piece's `Fill` is a
   zone or a fixed hex (rivets, hardware). Single color vs two tone is just one
@@ -61,6 +63,47 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   `src/demo.rs` (original palette of 14 colors; single/two tone leash and two
   tone collar), `main.rs` writes `demo/*.svg`. 19 tests, clippy clean.
   Coordinates are `u32` in template units (exact bounds checks, simple forms).
-- The shared Claude conversation Katiana used before (manual approach) could
-  not be fetched (claude.ai share pages render client-side); ask her to paste
-  it if its details matter.
+- **Roadmap reshaped (2026-11-20, agreed with Katiana)** after the lessons
+  below: palettes/availability in M2, real-material photo sets a swatch's
+  color in M3, side-by-side comparison moved up to M6, hardware photos M7.
+- **M2 done:** model additions: `PaletteId/SwatchId/TemplateId`, `Saved<I, T>
+  { id, item }` (models carry no ids), `Availability`, `Palette`,
+  `Zone { name, palette }`, `problems(&palettes)` adds `UnknownPalette`;
+  `Design::paint` → `NotOffered` / `OutOfStock`. `migrations/0001` (5 STRICT
+  tables: palettes, swatches, templates, zones, pieces; shapes share pieces
+  columns with a per-shape CHECK; zone XOR fixed_hex; two-column FK so a
+  piece only uses its own template's zones; hex GLOB; NOCASE unique names).
+  `src/db.rs` `Repository` (connect/in_memory/has_data; palettes create with
+  swatches/get/list/rename/delete (InUse when a zone offers it); swatches
+  list/add (appended)/update/delete, ids kept; templates create/get/list/
+  update (replaces zones + pieces in a tx; pieces deleted before zones)/delete
+  (cascade)). DbError adds `Duplicate` and `Invalid` (maker wording, reusing
+  TemplateProblem messages). `demo::seed`; main opens `visualizer.db`
+  (`DATABASE_URL`), seeds a new db only, draws `demo/*.svg`. Demo: Biothane
+  (15, Berry limited, Rose out of stock) + Hardware finish (Silver, Brass,
+  Black); Hardware zone on all templates. 33 tests, clippy + fmt clean.
+
+## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
+She was choosing a custom collar order from a small biothane brand by asking
+Claude to recolor the brand's product photos with colors from its chart.
+What that showed (these drive the roadmap; nothing here is built yet):
+- **Products have 2–4 colored parts:** strap + tabs (slip collar); backing +
+  top strap + nameplate (+ tabs) on layered collars. The zone model already
+  allows any number of zones.
+- **"Which color goes where" was ambiguous** every time ("marionberry with
+  magenta": strap or accents?). Tap-a-part removes this, and the summary
+  must name each part with its color.
+- **Chart swatches lie.** Real material looked different from the color
+  chart (Marionberry bluer and more vivid; Pastel Peach much paler and less
+  pink). Photos of real material were the better source. So a swatch's photo
+  should be able to set its hex (Munchiko's palette-from-photo code), and
+  the UI should note that screen colors are approximate.
+- **Comparing combos side by side** was the main reason for each request.
+- **Hardware finish matters** (brass / silver / black) and changes the
+  picture; she picked the product photo by its hardware. A part that offers
+  only some choices (hardware finishes) is likely a zone with an allowed list.
+- **Availability:** some colors are limited stock (Gold); swatches need a flag.
+- **Nameplates have engraving** (a pet's name); text on a piece could come later.
+- **Photo recoloring is realistic but messy** (glare, shadows, specks at edges,
+  can't change hardware). Templates trade realism for clean, instant, exact
+  results; texture photos on swatches bring some realism back.

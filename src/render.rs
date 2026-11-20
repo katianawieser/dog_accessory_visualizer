@@ -10,7 +10,7 @@
 //! Colorable pieces carry `data-zone="Strap"`; the customer page's small
 //! script (M4) only has to read that attribute to know what was tapped.
 
-use crate::models::{Design, Fill, Shape, Side, Swatch, Template};
+use crate::models::{Design, Fill, Palette, Shape, Side, Template};
 use std::fmt::Write;
 
 /// Drawn in a zone with no color yet: a pale neutral, so "not chosen" is
@@ -20,7 +20,7 @@ pub const UNPAINTED: &str = "#ebe7df";
 const OUTLINE: &str = "#2b2b2b";
 
 /// The whole SVG document for `template` colored by `design`.
-pub fn svg(template: &Template, design: &Design, palette: &[Swatch]) -> String {
+pub fn svg(template: &Template, design: &Design, palettes: &[Palette]) -> String {
     let mut out = String::new();
     // `write!` into a String can't fail, hence the `let _`.
     let _ = write!(
@@ -35,7 +35,7 @@ pub fn svg(template: &Template, design: &Design, palette: &[Swatch]) -> String {
         let label = escape(&piece.label);
         match &piece.fill {
             Fill::Zone(zone) => {
-                let (fill, color_name) = match design.swatch_for(zone, palette) {
+                let (fill, color_name) = match design.swatch_for(template, palettes, zone) {
                     Some(s) => (s.hex.as_str(), s.name.as_str()),
                     None => (UNPAINTED, "no color yet"),
                 };
@@ -145,16 +145,32 @@ fn escape(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::demo;
-    use crate::models::{Hex, Piece, Zone};
+    use crate::models::{Piece, Swatch, Zone};
 
     #[test]
     fn rect_path() {
-        assert_eq!(path_data(&Shape::Rect { x: 10, y: 20, w: 30, h: 40 }), "M10 20H40V60H10Z");
+        assert_eq!(
+            path_data(&Shape::Rect {
+                x: 10,
+                y: 20,
+                w: 30,
+                h: 40
+            }),
+            "M10 20H40V60H10Z"
+        );
     }
 
     #[test]
     fn rounded_end_paths() {
-        let at = |end| path_data(&Shape::RoundedEnd { x: 10, y: 20, w: 30, h: 40, end });
+        let at = |end| {
+            path_data(&Shape::RoundedEnd {
+                x: 10,
+                y: 20,
+                w: 30,
+                h: 40,
+                end,
+            })
+        };
         // 30 wide → radius 15; the arc starts 15 above the bottom.
         assert_eq!(at(Side::Bottom), "M10 20H40V45A15 15 0 0 1 10 45Z");
         assert_eq!(at(Side::Top), "M10 60V35A15 15 0 0 1 40 35V60Z");
@@ -165,7 +181,15 @@ mod tests {
 
     #[test]
     fn triangle_paths() {
-        let pointing = |points| path_data(&Shape::Triangle { x: 0, y: 0, w: 10, h: 20, points });
+        let pointing = |points| {
+            path_data(&Shape::Triangle {
+                x: 0,
+                y: 0,
+                w: 10,
+                h: 20,
+                points,
+            })
+        };
         assert_eq!(pointing(Side::Top), "M5 0L10 20L0 20Z");
         assert_eq!(pointing(Side::Bottom), "M0 0L10 0L5 20Z");
         assert_eq!(pointing(Side::Left), "M0 10L10 0L10 20Z");
@@ -175,12 +199,22 @@ mod tests {
     #[test]
     fn circle_path_and_half_pixel_radius() {
         assert_eq!(
-            path_data(&Shape::Circle { cx: 50, cy: 20, r: 5 }),
+            path_data(&Shape::Circle {
+                cx: 50,
+                cy: 20,
+                r: 5
+            }),
             "M45 20A5 5 0 1 1 55 20A5 5 0 1 1 45 20Z"
         );
         // An odd width gives a .5 radius, printed without trailing zeros.
         assert_eq!(
-            path_data(&Shape::RoundedEnd { x: 0, y: 0, w: 25, h: 30, end: Side::Bottom }),
+            path_data(&Shape::RoundedEnd {
+                x: 0,
+                y: 0,
+                w: 25,
+                h: 30,
+                end: Side::Bottom
+            }),
             "M0 0H25V17.5A12.5 12.5 0 0 1 0 17.5Z"
         );
     }
@@ -188,25 +222,34 @@ mod tests {
     #[test]
     fn zones_use_the_chosen_color_or_unpainted() {
         let template = &demo::templates()[1]; // two tone leash
-        let palette = demo::palette();
+        let palettes = demo::palettes();
         let mut design = Design::new();
-        design.paint(template, &palette, "Strap", "Juniper").unwrap();
+        design
+            .paint(template, &palettes, "Strap", "Juniper")
+            .unwrap();
 
-        let svg = svg(template, &design, &palette);
+        let svg = svg(template, &design, &palettes);
         assert!(svg.starts_with("<svg ") && svg.ends_with("</svg>"));
         assert!(svg.contains(r#"data-zone="Strap" d=""#));
         assert!(svg.contains(r##"fill="#2f6b5e""##), "Juniper's hex");
         assert!(svg.contains(r#"data-zone="Tip" d="M"#));
-        assert!(svg.contains(&format!(r#"fill="{UNPAINTED}""#)), "tip not chosen yet");
+        assert!(
+            svg.contains(&format!(r#"fill="{UNPAINTED}""#)),
+            "tip not chosen yet"
+        );
         assert!(svg.contains("<title>Tip overlay: no color yet</title>"));
     }
 
     #[test]
     fn fixed_pieces_are_not_tappable() {
         let template = &demo::templates()[0];
-        let svg = svg(template, &Design::new(), &demo::palette());
+        let svg = svg(template, &Design::new(), &demo::palettes());
         // Every fixed piece is drawn, and none of them carries a zone.
-        let fixed = template.pieces.iter().filter(|p| matches!(p.fill, Fill::Fixed(_))).count();
+        let fixed = template
+            .pieces
+            .iter()
+            .filter(|p| matches!(p.fill, Fill::Fixed(_)))
+            .count();
         assert_eq!(svg.matches(r#"class="fixed""#).count(), fixed);
         assert!(!svg.contains(r#"class="fixed" data-zone"#));
     }
@@ -217,18 +260,28 @@ mod tests {
             name: "Tom & Jerry's <leash>".into(),
             width: 10,
             height: 10,
-            zones: vec![Zone { name: "\"Strap\"".into() }],
+            zones: vec![Zone::new("\"Strap\"", "Mine & yours")],
             pieces: vec![Piece {
                 label: "<b>".into(),
-                shape: Shape::Rect { x: 0, y: 0, w: 10, h: 10 },
+                shape: Shape::Rect {
+                    x: 0,
+                    y: 0,
+                    w: 10,
+                    h: 10,
+                },
                 fill: Fill::Zone("\"Strap\"".into()),
             }],
         };
-        let palette = vec![Swatch { name: "Red & Gold".into(), hex: Hex::parse("#f00").unwrap() }];
+        let palettes = vec![Palette {
+            name: "Mine & yours".into(),
+            swatches: vec![Swatch::new("Red & Gold", "#f00").unwrap()],
+        }];
         let mut design = Design::new();
-        design.paint(&template, &palette, "\"Strap\"", "Red & Gold").unwrap();
+        design
+            .paint(&template, &palettes, "\"Strap\"", "Red & Gold")
+            .unwrap();
 
-        let svg = svg(&template, &design, &palette);
+        let svg = svg(&template, &design, &palettes);
         assert!(svg.contains("<title id=\"title\">Tom &amp; Jerry&#39;s &lt;leash&gt;</title>"));
         assert!(svg.contains(r#"data-zone="&quot;Strap&quot;""#));
         assert!(svg.contains("<title>&lt;b&gt;: Red &amp; Gold</title>"));

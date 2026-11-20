@@ -63,6 +63,54 @@ Checked: name, canvas size, zones present and unique (ignoring case),
 every piece's zone exists, every zone is used, shapes have size and stay on
 the canvas, rounded ends have room for their half circle.
 
+## Palettes, hardware and availability
+
+Before building storage, I reviewed how I'd been doing this by hand:
+asking an AI chat to recolor a brand's product photos with colors from its
+chart. Four lessons changed the model:
+
+- **Hardware finish is a choice too** (brass, silver, black), but only from
+  metals. So swatches live in named **palettes**, and each zone offers one
+  palette. The clip, D-ring and rivets share a "Hardware" zone; strap zones
+  offer "Biothane". *Alternative:* a list of allowed colors per zone. More
+  flexible, but every template would repeat the same lists.
+- **Some colors are limited or sold out.** Swatches carry an availability;
+  out of stock colors can't be painted, limited ones are flagged in the
+  summary rather than refused (the customer can still decide).
+- **Printed charts don't match the real material** (one purple looked much
+  bluer in person). Coming in M3: a photo of the real material can set a
+  swatch's color.
+- **"Which color goes where?"** was ambiguous in every text request. Tapping
+  a part removes the question; the summary names each part.
+
+## Storage: SQLite with migrations, rules in the schema
+
+Same approach as Munchiko Calendar: one SQLite file, numbered migrations
+embedded in the binary, STRICT tables, and a `Repository` that is the only
+code that knows SQL. Tests run every query against in-memory SQLite.
+
+- **Shapes share one `pieces` table** with nullable columns (`w`, `h`, `r`,
+  `side`) and a CHECK that each shape fills exactly its own. *Alternative:* a
+  table per shape. Cleaner columns, but loading a template would need four
+  queries and a merge, and reordering pieces across tables gets awkward.
+- **A piece is a zone or a fixed color, never both** (CHECK).
+- **A piece can only use a zone of its own template:** a two-column foreign
+  key `(zone_id, template_id) → zones (id, template_id)`. A one-column key
+  would happily accept a zone from another template.
+- **Colors are checked by pattern** (`GLOB '#[0-9a-f]…'`), so anything read
+  back is safe to put in an SVG attribute.
+- **Names ignore case** (`COLLATE NOCASE` + UNIQUE), matching how the app
+  compares them: "Tip" and "tip" can't both exist.
+- **Saving a template replaces its zones and pieces** in one transaction.
+  Always consistent and simple; the cost is new row ids on every save, so
+  nothing may point at a zone or piece by id. Swatches, by contrast, are
+  edited one by one so they keep their ids (photos will attach to them).
+- **Friendly errors:** problems that would surface as raw database errors
+  (an unknown palette, a duplicate name, a palette still in use) are
+  reported in the maker's words, reusing the template checks' messages.
+- Sizes of 0 are allowed in the database on purpose: the template checks
+  explain that problem in words, which a CHECK failure can't.
+
 ## Respecting other people's work
 
 The app was inspired by one company's tool, but the repo contains no
