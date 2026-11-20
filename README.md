@@ -23,6 +23,9 @@ design file. Here instead:
 - **Only real options:** each part offers its own palette (straps get
   biothane colors, hardware gets metal finishes), out of stock colors can't
   be picked, and limited ones are flagged.
+- **Colors from the real material, not a printed card:** photograph a
+  sample (iPhone HEIC works) and pick its color from what the app finds in
+  the middle of the photo.
 - **Sharp drawings at any size:** templates are drawn as SVG by pure Rust
   code, the same on a phone or a desktop.
 - **Shaped by real use:** the roadmap came from reviewing how I'd been
@@ -30,7 +33,7 @@ design file. Here instead:
   photos), and where that broke down.
 
 **Built with** Rust · Axum · SQLite (sqlx, migrations) · Askama
-server-rendered templates · Pico CSS. 53 tests. Design decisions and
+server-rendered templates · Pico CSS · the `image` crate. 91 tests. Design decisions and
 trade-offs: **[docs/DESIGN.md](docs/DESIGN.md)**.
 
 ## Quick start
@@ -43,9 +46,9 @@ cargo test   # all tests run on in-memory SQLite
 ```
 
 A brand-new `visualizer.db` starts with example colors and templates.
-Settings: `DATABASE_URL` (default `sqlite:visualizer.db`) and `ADDRESS`
-(default `127.0.0.1:3001`). To start over, stop the app and delete
-`visualizer.db*`.
+Settings: `DATABASE_URL` (default `sqlite:visualizer.db`), `ADDRESS`
+(default `127.0.0.1:3001`) and `PHOTOS_DIR` (default `photos/`). To start
+over, stop the app and delete `visualizer.db*` and `photos/`.
 
 ## Using the app
 
@@ -55,6 +58,10 @@ Settings: `DATABASE_URL` (default `sqlite:visualizer.db`) and `ADDRESS`
   the color picker and an availability (available, limited stock, out of
   stock). Edit or delete a color from its row. A palette that a template
   still offers can't be deleted; the page says which templates use it.
+- **A color's photo**: on a color's Edit page, upload a photo of the real
+  material. The app lists the main colors in the middle of the photo
+  ("purple · 56%"); click one to use it. HEIC and AVIF photos are converted
+  on a Mac (with the built-in `sips`); elsewhere, save them as JPEG first.
 
 ## How it works
 
@@ -64,7 +71,7 @@ Settings: `DATABASE_URL` (default `sqlite:visualizer.db`) and `ADDRESS`
 | **Zone** | A part the customer colors | Strap, Tip, Keeper |
 | **Piece** | One shape, filled by a zone or a fixed color | Tip overlay (zone Tip), a hole (always dark) |
 | **Palette** | A named set of swatches; each zone offers one | Biothane, Hardware finish |
-| **Swatch** | A color for sale: name, hex, availability (photo later) | Juniper `#2f6b5e`, Berry (limited) |
+| **Swatch** | A color for sale: name, hex, availability, optional material photo | Juniper `#2f6b5e`, Berry (limited) |
 | **Design** | A customer's choice of swatch per zone | Strap: Juniper, Tip: Lilac |
 
 Single color and two tone are not separate features: a single color
@@ -78,7 +85,7 @@ all. Out of stock colors can't be chosen; limited ones are flagged.
 Everything lives in one SQLite file, `visualizer.db`. Its structure is built
 by numbered scripts in [migrations/](migrations/) (each runs once, and every
 table is commented), so an older file is brought up to date when the app
-starts. Five tables:
+starts. Six tables:
 
 | Table | Holds | Rules the database itself enforces |
 |-------|-------|-------------------------------------|
@@ -87,6 +94,7 @@ starts. Five tables:
 | `templates` | name and canvas size | size is more than 0 |
 | `zones` | a template's parts (Strap, Tip...) and the palette each offers | a palette can't be deleted while a part offers it |
 | `pieces` | the shapes, in drawing order | each shape has exactly its own measurements; a piece is a part *or* a fixed color, never both; it can only use a part of its own template |
+| `photos` | a record per material photo (the files are in `photos/`) | one photo per color; ids never reused; deleted with their color |
 
 Only `src/db.rs` talks to the database. Saving a template replaces its parts
 and shapes in one transaction, so a template is never half saved.
@@ -95,9 +103,9 @@ and shapes in one transaction, so a template is never half saved.
 
 - [x] **M1**: Domain models (templates, zones, shapes, swatches, designs), template checks, SVG drawing, example data; tests
 - [x] **M2**: SQLite storage with migrations; palettes per zone (hardware finishes), color availability
-- [ ] **M3**: Maker pages for palettes and colors
+- [x] **M3**: Maker pages for palettes and colors
   - [x] **M3a**: web server, template previews, palette and color pages (add, edit, rename, delete, availability)
-  - [ ] **M3b**: a photo of the real material that can set a color (screen colors are approximate)
+  - [x] **M3b**: a photo of the real material that can set a color (screen colors are approximate)
 - [ ] **M4**: Maker template editor: add/edit/reorder pieces in a form with a live preview
 - [ ] **M5**: Customer view: tap a color, tap a part; summary to copy into an order
 - [ ] **M6**: Compare designs side by side; share a design by link
@@ -122,6 +130,9 @@ src/
   models.rs   templates, zones, pieces, swatches, designs + checks + tests
   render.rs   template + design → SVG (pure) + tests
   db.rs       SQLite repository: saves and loads the models + tests
+  material.rs the main colors in the middle of a material photo + tests
+  photos/       photo uploads: recognise, convert, thumbnail (copied from Munchiko)
+  photo_colors.rs  a photo's main colors in CIE Lab (copied from Munchiko)
   demo.rs     example templates and palettes (original, made for this project)
   main.rs     opens visualizer.db and starts the web server
   web/        the Axum web app
@@ -129,7 +140,11 @@ src/
     forms.rs    reading forms (pure + tests)
     home.rs     template previews
     palettes.rs palette and color pages
+    photos.rs   material photo upload, serving, "use this color"
     tests.rs    request tests on in-memory SQLite
 templates/    Askama page templates
 static/       Pico CSS + style.css
+
+Files copied from Munchiko Calendar start with a note saying where from
+(commit) and what changed; see docs/DESIGN.md, "Photos: copied, not shared".
 ```

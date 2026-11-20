@@ -40,6 +40,18 @@ pub struct SwatchId(pub i64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TemplateId(pub i64);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PhotoId(pub i64);
+
+/// The record of an uploaded photo of a swatch's real material. The file
+/// itself is on disk (see `crate::photos`); the database only knows this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Photo {
+    pub id: PhotoId,
+    pub swatch: SwatchId,
+    pub image_type: crate::photos::ImageType,
+}
+
 /// Something loaded from the database, with the id it's stored under.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Saved<I, T> {

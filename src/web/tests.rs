@@ -11,11 +11,26 @@ use super::{AppState, router};
 use crate::db::Repository;
 use crate::demo;
 use crate::models::{Availability, PaletteId, SwatchId};
+use crate::photos::PhotoStore;
+use tempfile::TempDir;
 
+/// The app on an in-memory database with the examples. Its photo folder
+/// doesn't exist; tests that upload use [`setup_with_photos`].
 async fn setup() -> (Router, Repository) {
     let db = Repository::in_memory().await.unwrap();
     demo::seed(&db).await.unwrap();
-    (router(AppState { db: db.clone() }), db)
+    let state = AppState::new(db.clone(), PhotoStore::new("/nonexistent/photos"));
+    (router(state), db)
+}
+
+/// Like [`setup`], with a real (temporary) photo folder. Keep the returned
+/// `TempDir` alive for the test: the folder is deleted when it's dropped.
+async fn setup_with_photos() -> (Router, Repository, TempDir) {
+    let db = Repository::in_memory().await.unwrap();
+    demo::seed(&db).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let state = AppState::new(db.clone(), PhotoStore::new(dir.path()));
+    (router(state), db, dir)
 }
 
 struct Reply {
@@ -324,4 +339,216 @@ async fn stylesheets_are_served() {
         assert_eq!(reply.status, StatusCode::OK, "{path}");
         assert!(!reply.html.is_empty());
     }
+}
+
+// ---------------------------------------------------------------------------
+// Photos of the material (M3b)
+// ---------------------------------------------------------------------------
+
+/// A PNG photo: a purple strip down the middle of a tan table.
+fn strip_photo() -> Vec<u8> {
+    use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
+    let image = RgbImage::from_fn(200, 300, |x, _| {
+        if (60..140).contains(&x) {
+            Rgb([90, 40, 150])
+        } else {
+            Rgb([200, 170, 120])
+        }
+    });
+    let mut bytes = Vec::new();
+    DynamicImage::ImageRgb8(image)
+        .write_to(&mut std::io::Cursor::new(&mut bytes), ImageFormat::Png)
+        .unwrap();
+    bytes
+}
+
+/// Upload `file` as the `photo` field of a multipart form.
+async fn upload(app: &Router, uri: &str, file: &[u8]) -> Reply {
+    const BOUNDARY: &str = "----test-boundary";
+    let mut body = Vec::new();
+    body.extend_from_slice(
+        format!(
+            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"strip.png\"\r\n\
+             Content-Type: application/octet-stream\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(file);
+    body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
+    let request = Request::post(uri)
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={BOUNDARY}"),
+        )
+        .header("sec-fetch-site", "same-origin")
+        .body(Body::from(body))
+        .unwrap();
+    send(app, request).await
+}
+
+/// Juniper, in the Biothane palette.
+async fn juniper(db: &Repository) -> SwatchId {
+    let swatch = db.list_swatches(BIOTHANE).await.unwrap().remove(4);
+    assert_eq!(swatch.item.name, "Juniper");
+    swatch.id
+}
+
+#[tokio::test]
+async fn a_material_photo_offers_its_colors_and_one_click_uses_them() {
+    let (app, db, dir) = setup_with_photos().await;
+    let id = juniper(&db).await;
+    let page = format!("/colors/{}", id.0);
+
+    let reply = upload(&app, &format!("{page}/photo"), &strip_photo()).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert_eq!(reply.location, Some(format!("{page}#photo")));
+    let photo = db.photo_of(id).await.unwrap().expect("saved");
+    assert!(dir.path().join(format!("{}.png", photo.id.0)).exists());
+    assert!(
+        dir.path()
+            .join(format!("{}.thumb.jpg", photo.id.0))
+            .exists()
+    );
+
+    // The page offers the strip's purple first (the table is mostly outside
+    // the measured middle). JPEG thumbnails shift colors slightly, so check
+    // the label rather than an exact hex.
+    let html = get(&app, &page).await.html;
+    assert!(html.contains(&format!(r#"src="/photos/{}/thumb""#, photo.id.0)));
+    let purple_at = html.find("purple").expect("named purple");
+    assert!(purple_at < html.find(" tan").unwrap_or(usize::MAX));
+
+    // "Use this color" sets only the hex.
+    let reply = post(&app, &format!("{page}/shade"), "hex=%235a2896").await;
+    assert_eq!(reply.location, Some(format!("{page}?shade=set#photo")));
+    let (_, saved) = db.get_swatch(id).await.unwrap();
+    assert_eq!(saved.item.hex.as_str(), "#5a2896");
+    assert_eq!(saved.item.name, "Juniper");
+    assert!(
+        get(&app, &format!("{page}?shade=set"))
+            .await
+            .html
+            .contains("✓ Color set from the photo.")
+    );
+
+    // The palette page shows the thumbnail in the color's row.
+    let palette = get(&app, "/palettes/1").await.html;
+    assert!(palette.contains(&format!(r#"src="/photos/{}/thumb""#, photo.id.0)));
+}
+
+#[tokio::test]
+async fn photos_are_served_with_safe_headers() {
+    let (app, db, _dir) = setup_with_photos().await;
+    let id = juniper(&db).await;
+    upload(&app, &format!("/colors/{}/photo", id.0), &strip_photo()).await;
+    let photo = db.photo_of(id).await.unwrap().unwrap();
+
+    for (path, mime) in [
+        (format!("/photos/{}", photo.id.0), "image/png"),
+        (format!("/photos/{}/thumb", photo.id.0), "image/jpeg"),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(Request::get(&path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(response.headers()[header::CONTENT_TYPE], mime);
+        assert_eq!(
+            response.headers()[header::X_CONTENT_TYPE_OPTIONS],
+            "nosniff"
+        );
+    }
+    assert_eq!(get(&app, "/photos/999").await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_new_photo_replaces_the_old_one_and_its_files() {
+    let (app, db, dir) = setup_with_photos().await;
+    let id = juniper(&db).await;
+    let uri = format!("/colors/{}/photo", id.0);
+    upload(&app, &uri, &strip_photo()).await;
+    let first = db.photo_of(id).await.unwrap().unwrap();
+    upload(&app, &uri, &strip_photo()).await;
+    let second = db.photo_of(id).await.unwrap().unwrap();
+
+    assert_ne!(first.id, second.id);
+    assert!(
+        !dir.path().join(format!("{}.png", first.id.0)).exists(),
+        "old file removed"
+    );
+    assert!(dir.path().join(format!("{}.png", second.id.0)).exists());
+
+    // Remove it altogether.
+    let reply = post(&app, &format!("{uri}/delete"), "").await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert_eq!(db.photo_of(id).await.unwrap(), None);
+    assert!(!dir.path().join(format!("{}.png", second.id.0)).exists());
+}
+
+#[tokio::test]
+async fn unusable_uploads_are_explained_on_the_page() {
+    let (app, db, _dir) = setup_with_photos().await;
+    let id = juniper(&db).await;
+    let uri = format!("/colors/{}/photo", id.0);
+
+    let reply = upload(&app, &uri, b"").await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(reply.html.contains("Choose a photo first."));
+
+    let reply = upload(&app, &uri, b"%PDF-1.7 not a photo").await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(reply.html.contains("isn&#39;t a photo the app can use"));
+
+    // A PNG header with nothing after it: recognised, but can't be decoded.
+    let reply = upload(&app, &uri, b"\x89PNG\r\n\x1a\nbroken").await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(reply.html.contains("couldn&#39;t be read"));
+
+    // HEIC with no converter (tests never use the system's).
+    let heic = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic";
+    let reply = upload(&app, &uri, heic).await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(reply.html.contains("export it as JPEG first"));
+
+    assert_eq!(db.photo_of(id).await.unwrap(), None, "nothing was saved");
+}
+
+#[tokio::test]
+async fn deleting_a_color_or_palette_removes_photo_files() {
+    let (app, db, dir) = setup_with_photos().await;
+    post(&app, "/palettes", "name=Spare").await;
+    post(
+        &app,
+        "/palettes/3/colors",
+        "name=A&hex=%23111111&availability=available",
+    )
+    .await;
+    post(
+        &app,
+        "/palettes/3/colors",
+        "name=B&hex=%23222222&availability=available",
+    )
+    .await;
+    let swatches = db.list_swatches(PaletteId(3)).await.unwrap();
+    for s in &swatches {
+        upload(&app, &format!("/colors/{}/photo", s.id.0), &strip_photo()).await;
+    }
+    let files = || std::fs::read_dir(dir.path()).unwrap().count();
+    assert_eq!(files(), 4, "two photos + two thumbnails");
+
+    post(&app, &format!("/colors/{}/delete", swatches[0].id.0), "").await;
+    assert_eq!(files(), 2);
+    post(&app, "/palettes/3/delete", "").await;
+    assert_eq!(files(), 0);
+}
+
+#[tokio::test]
+async fn a_malformed_shade_is_refused() {
+    let (app, db) = setup().await;
+    let id = juniper(&db).await;
+    let reply = post(&app, &format!("/colors/{}/shade", id.0), "hex=purple").await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    let reply = post(&app, "/colors/999/shade", "hex=%23000000").await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
 }

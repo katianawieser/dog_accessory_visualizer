@@ -102,6 +102,37 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   than ~500px, so a narrow --window-size screenshot looks cut off; it isn't).
   Gotcha: text typed in a template isn't escaped ("Can't"), values are
   (`&#39;`, `&#34;`, `&#60;`).
+- **Photo code: COPIED from Munchiko, not shared (Katiana's choice,
+  2026-11-20).** Every copied file starts with a provenance note (path,
+  commit `8d76435`, why copied, every change). Keep copies diff-able: don't
+  reformat or refactor them; put this project's logic in its own files.
+  Extract a shared crate only if a third project needs it (rule of three).
+  Copied: `src/photos/{mod,convert,process}.rs` (mod.rs: `Photo.swatch:
+  SwatchId` instead of owner, no serde derive, doc fixes; convert/process
+  unchanged), `src/photo_colors.rs` (= Munchiko `palette.rs`, `Swatch` →
+  `MainColor`, `swatches` → `colors`). Copies are rustfmt-stable.
+- **M3b done (M3 complete):** migration 0002 `photos` (AUTOINCREMENT,
+  `swatch_id` NOT NULL UNIQUE → one photo per swatch, CASCADE). `models::
+  {PhotoId, Photo}`. Repository: `replace_photo` (tx; returns new + replaced
+  for file cleanup), `get_photo`, `photo_of`, `photos_in_palette`,
+  `delete_photo`. `src/material.rs` (ours, pure): `colors(image)` = main
+  colors of the middle 60%×60% (`MIDDLE`), ≤4 (`MAX_COLORS`). `web/photos.rs`
+  (adapts Munchiko's prepare/on_cpu/serving): POST /colors/{id}/photo
+  (multipart, body limit 16 MB; empty → "Choose a photo first."; problems
+  re-show the color page 422/413), /colors/{id}/photo/delete, /colors/{id}
+  /shade (hex only; malformed → `AppError::BadRequest` 400; redirect
+  `?shade=set#photo`), GET /photos/{id}[/thumb] (nosniff, immutable cache).
+  `found_colors` decodes the thumbnail per page view. Deleting a color or
+  palette lists photos first, deletes, then removes files (`remove_files`
+  only logs failures). `AppState::new(db, PhotoStore)` + `converter`
+  (main: `PhotoConverter::system()`, `PHOTOS_DIR` default `photos/`,
+  gitignored). Palette page shows thumbnails. Still no JS. Deps: image 0.25,
+  tempfile, axum multipart, tokio fs/process/time; dev profile opt-level 2
+  for deps. 91 tests. **Verified in headless Firefox** (no staged update):
+  stdlib Marionette client in the scratchpad (`ff/marionette.py`), a
+  generated strip photo converted to HEIC with `sips`, uploaded via the real
+  form → saved as JPEG, "purple · 56%" found first, clicked → "✓ Color set".
+  macOS has no `timeout` command (again).
 
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking

@@ -9,7 +9,7 @@
 <h1>Edit color</h1>
 
 {% include "form_errors.html" %}
-<form method="post" action="{{ action }}">
+<form method="post" action="/colors/{{ id }}">
   <div class="grid">
     <label>Name
       <input type="text" name="name" value="{{ fields.name }}" required>
@@ -25,7 +25,54 @@
   </div>
 </form>
 
-<form method="post" action="{{ delete_action }}" onsubmit="return confirm('Delete this color?')">
+<article id="photo">
+  <header><strong>Photo of the real material</strong></header>
+  <p><small>Color cards and screens don't match the real material. Photograph
+    it in daylight, filling most of the frame, and pick its color below. Only
+    the middle of the photo is measured, so a table or hand around the edge
+    doesn't count.</small></p>
+
+  {% if shade_set %}<p class="shade-set" role="status">✓ Color set from the photo.</p>{% endif %}
+
+  {% if let Some((thumb, full)) = photo %}
+  <div class="material">
+    <a href="{{ full }}"><img src="{{ thumb }}" alt="Photo of {{ fields.name }}"></a>
+    <div>
+      {% if found.is_empty() %}
+      <p><em>No clear colors found in the middle of this photo.</em></p>
+      {% else %}
+      <p>Colors in the middle of the photo, largest first. Click one to use it:</p>
+      <form method="post" action="/colors/{{ id }}/shade" class="found-colors">
+        {% for color in found %}
+        <button type="submit" name="hex" value="{{ color.hex }}" class="found{% if color.current %} current{% endif %}"
+                {% if color.current %}aria-current="true"{% endif %}>
+          <span class="dot" style="background: {{ color.hex }}"></span>
+          {{ color.label }}{% if color.current %} ✓{% endif %}
+        </button>
+        {% endfor %}
+      </form>
+      <p><small>Now: <span class="dot inline" style="background: {{ saved_hex }}"></span> <code>{{ saved_hex }}</code>.
+        For a different spot, open the color box above and use its eyedropper on the photo.</small></p>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+
+  {% let errors = photo_errors %}
+  {% include "form_errors.html" %}
+  <form method="post" action="/colors/{{ id }}/photo" enctype="multipart/form-data" class="inline-form">
+    <input type="file" name="photo" accept="image/*,.heic,.heif,.avif" aria-label="Photo of the material">
+    <button type="submit" class="secondary">{% if photo.is_some() %}Replace photo{% else %}Upload photo{% endif %}</button>
+  </form>
+  <small>JPEG, PNG, WebP, GIF, HEIC (iPhone), AVIF, BMP or TIFF, up to 15 MB.</small>
+  {% if photo.is_some() %}
+  <form method="post" action="/colors/{{ id }}/photo/delete" onsubmit="return confirm('Remove this photo?')">
+    <button type="submit" class="danger outline small">Remove photo</button>
+  </form>
+  {% endif %}
+</article>
+
+<form method="post" action="/colors/{{ id }}/delete" onsubmit="return confirm('Delete this color?')">
   <button type="submit" class="danger outline">Delete color</button>
 </form>
 {% endblock %}

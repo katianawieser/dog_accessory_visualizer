@@ -3,5 +3,8 @@
 # SVGs written by `cargo run` (the M1 demo)
 /demo/
 
-# Local SQLite database (plus its write-ahead log files), from M2
+# Local SQLite database (plus its write-ahead log files)
 /visualizer.db*
+
+# Uploaded photos (they belong with the database, not in git)
+/photos/

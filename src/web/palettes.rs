@@ -13,11 +13,12 @@
 
 use askama::Template;
 use axum::Form;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 
 use super::forms::{Choice, ColorFields, FormData, availability_label};
+use super::photos::{self, FoundColor};
 use super::{AppError, AppState, render};
 use crate::db::DbError;
 use crate::models::{
@@ -166,6 +167,8 @@ fn form_problem(e: DbError) -> Result<String, AppError> {
 struct ColorRow {
     edit_href: String,
     chip: ChipView,
+    /// Thumbnail of the material photo, if there is one.
+    thumb: Option<String>,
 }
 
 #[derive(Template)]
@@ -201,6 +204,7 @@ async fn palette_page(
     let palette = state.db.get_palette(id).await?;
     let swatches = state.db.list_swatches(id).await?;
     let templates = state.db.list_templates().await?;
+    let photos = state.db.photos_in_palette(id).await?;
     let (rename_value, rename_errors) = kept
         .rename
         .unwrap_or_else(|| (palette.item.name.clone(), vec![]));
@@ -216,6 +220,10 @@ async fn palette_page(
                 .map(|s| ColorRow {
                     edit_href: format!("/colors/{}", s.id.0),
                     chip: ChipView::of(&s.item),
+                    thumb: photos
+                        .iter()
+                        .find(|p| p.swatch == s.id)
+                        .map(|p| format!("/photos/{}/thumb", p.id.0)),
                 })
                 .collect(),
             rename_value,
@@ -259,8 +267,13 @@ pub async fn delete(
     Path(id): Path<i64>,
 ) -> Result<Response, AppError> {
     let id = PaletteId(id);
+    // Note the photos first: once the palette is gone, so are their records.
+    let photos = state.db.photos_in_palette(id).await?;
     match state.db.delete_palette(id).await {
-        Ok(()) => Ok(Redirect::to("/palettes").into_response()),
+        Ok(()) => {
+            photos::remove_files(&state, &photos).await;
+            Ok(Redirect::to("/palettes").into_response())
+        }
         // The page hides the Delete button while templates use the palette
         // and says which ones; a forced request gets that page with 409.
         Err(DbError::InUse { .. }) => {
@@ -301,43 +314,95 @@ pub async fn add_color(
 #[derive(Template)]
 #[template(path = "color_form.html")]
 struct ColorPage {
-    action: String,
-    delete_action: String,
+    id: i64,
     palette_href: String,
     palette_name: String,
+    /// The color as saved (the form may hold an unsaved, mistaken one).
+    saved_hex: String,
     fields: ColorFields,
     choices: Vec<Choice>,
     errors: Vec<String>,
+    /// (thumbnail URL, full photo URL)
+    photo: Option<(String, String)>,
+    /// The main colors in the middle of the photo.
+    found: Vec<FoundColor>,
+    photo_errors: Vec<String>,
+    /// Just set from the photo: say so.
+    shade_set: bool,
+}
+
+/// What the color page shows besides the saved color.
+#[derive(Default)]
+struct ColorExtras {
+    /// The edit form after a mistake: what was typed, and the problems.
+    kept: Option<(ColorFields, Vec<String>)>,
+    photo_errors: Vec<String>,
+    shade_set: bool,
 }
 
 async fn color_page(
     state: &AppState,
     id: SwatchId,
     status: StatusCode,
-    kept: Option<(ColorFields, Vec<String>)>,
+    extras: ColorExtras,
 ) -> Result<Response, AppError> {
     let (palette, swatch) = state.db.get_swatch(id).await?;
     let palette_name = state.db.get_palette(palette).await?.item.name;
-    let (fields, errors) = kept.unwrap_or_else(|| (ColorFields::from_swatch(&swatch.item), vec![]));
+    let photo = state.db.photo_of(id).await?;
+    let found = match &photo {
+        Some(photo) => photos::found_colors(state, photo, &swatch.item.hex).await,
+        None => Vec::new(),
+    };
+    let (fields, errors) = extras
+        .kept
+        .unwrap_or_else(|| (ColorFields::from_swatch(&swatch.item), vec![]));
     render(
         status,
         ColorPage {
-            action: format!("/colors/{}", id.0),
-            delete_action: format!("/colors/{}/delete", id.0),
+            id: id.0,
             palette_href: format!("/palettes/{}", palette.0),
             palette_name,
+            saved_hex: swatch.item.hex.to_string(),
             choices: fields.availability_choices(),
             fields,
             errors,
+            photo: photo.map(|p| {
+                (
+                    format!("/photos/{}/thumb", p.id.0),
+                    format!("/photos/{}", p.id.0),
+                )
+            }),
+            found,
+            photo_errors: extras.photo_errors,
+            shade_set: extras.shade_set,
         },
     )
+}
+
+/// The color page again after an upload that wasn't usable.
+pub async fn color_page_with_photo_problem(
+    state: &AppState,
+    id: SwatchId,
+    (status, message): (StatusCode, String),
+) -> Result<Response, AppError> {
+    let extras = ColorExtras {
+        photo_errors: vec![message],
+        ..ColorExtras::default()
+    };
+    color_page(state, id, status, extras).await
 }
 
 pub async fn edit_color(
     State(state): State<AppState>,
     Path(id): Path<i64>,
+    Query(query): Query<Vec<(String, String)>>,
 ) -> Result<Response, AppError> {
-    color_page(&state, SwatchId(id), StatusCode::OK, None).await
+    let shade_set = query.iter().any(|(k, v)| k == "shade" && v == "set");
+    let extras = ColorExtras {
+        shade_set,
+        ..ColorExtras::default()
+    };
+    color_page(&state, SwatchId(id), StatusCode::OK, extras).await
 }
 
 pub async fn update_color(
@@ -356,13 +421,11 @@ pub async fn update_color(
         },
         Err(problems) => problems,
     };
-    color_page(
-        &state,
-        id,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        Some((fields, problems)),
-    )
-    .await
+    let extras = ColorExtras {
+        kept: Some((fields, problems)),
+        ..ColorExtras::default()
+    };
+    color_page(&state, id, StatusCode::UNPROCESSABLE_ENTITY, extras).await
 }
 
 pub async fn delete_color(
@@ -371,7 +434,9 @@ pub async fn delete_color(
 ) -> Result<Response, AppError> {
     let id = SwatchId(id);
     let (palette, _) = state.db.get_swatch(id).await?;
+    let photo = state.db.photo_of(id).await?;
     state.db.delete_swatch(id).await?;
+    photos::remove_files(&state, photo.as_slice()).await;
     Ok(Redirect::to(&format!("/palettes/{}", palette.0)).into_response())
 }
 

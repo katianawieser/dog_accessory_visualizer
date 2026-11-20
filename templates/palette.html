@@ -5,13 +5,14 @@
 <h1>{{ name }}</h1>
 
 <table class="colors">
-  <thead><tr><th>Color</th><th>Hex</th><th></th></tr></thead>
+  <thead><tr><th>Color</th><th>Hex</th><th>Photo</th><th></th></tr></thead>
   <tbody>
     {% for row in colors %}
     {% let chip = row.chip %}
     <tr>
       <td>{% include "chip.html" %}</td>
       <td><code>{{ chip.hex }}</code></td>
+      <td>{% if let Some(thumb) = row.thumb %}<a href="{{ row.edit_href }}#photo"><img src="{{ thumb }}" alt="Photo of {{ chip.name }}" class="row-thumb"></a>{% endif %}</td>
       <td><a href="{{ row.edit_href }}">Edit</a></td>
     </tr>
     {% endfor %}
@@ -35,8 +36,8 @@
     </div>
     <button type="submit">Add color</button>
   </form>
-  <small>Screen colors are approximate: pick the shade from a photo of the
-    real material if you can, not from a printed color card.</small>
+  <small>Screen colors are approximate. Once the color is added, open it
+    (Edit) to upload a photo of the real material and take the color from it.</small>
 </article>
 
 <article>

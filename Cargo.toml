@@ -8,10 +8,20 @@ description = "Design custom biothane leash and collar templates, then let custo
 # Same versions as Munchiko Calendar.
 [dependencies]
 askama = "0.14.0"
-axum = "0.8.9"
+axum = { version = "0.8.9", features = ["multipart"] }
+# Thumbnails and colors from photos; pure Rust, nothing to install.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff"] }
 sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
-tokio = { version = "1.53.2", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tokio = { version = "1.53.2", features = ["macros", "rt-multi-thread", "net", "signal", "fs", "process", "time"] }
+# Scratch files for HEIC/AVIF conversion (see photos/convert.rs).
+tempfile = "3"
 
 [dev-dependencies]
 # `oneshot`: send a request straight to the app in tests, no network.
 tower = { version = "0.5.3", features = ["util"] }
+
+# Optimize dependencies even in debug builds (`cargo run`). Image decoding in
+# the `image` crate is 10-20x slower unoptimized (measured in Munchiko).
+# Our own code stays unoptimized, so it still builds quickly.
+[profile.dev.package."*"]
+opt-level = 2

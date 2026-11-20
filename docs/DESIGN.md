@@ -136,6 +136,71 @@ re-shows the form with the input kept, every problem listed, and status 422.
   preview exists to show.
 - Port 3001, so it runs next to Munchiko Calendar (3000).
 
+## Photos: copied, not shared
+
+M3b needed what Munchiko Calendar already had and tested: recognising photo
+uploads by their bytes, converting iPhone HEIC and AVIF photos (macOS
+`sips`), thumbnails, and finding a photo's main colors (CIE Lab, no
+k-means). About 1,260 lines with 22 tests.
+
+**Decision: copy the files, don't share a library.**
+
+| | Copy (chosen) | Shared library |
+|---|---|---|
+| Effort now | Copy, change a few lines | New crate, generic interface, refactor Munchiko |
+| Each repo builds on its own | Yes | Only with a third repo or git dependency |
+| Risk to Munchiko (v1.0, real data) | None | A refactor of a finished app |
+| A fix reaches both | By hand | Automatically |
+
+With only two users of the code, the shape a shared interface should take
+isn't known yet (Munchiko's photos have four kinds of owner; here a swatch
+has one photo). The usual rule of thumb is the "rule of three": duplicate
+once, extract when a third use appears.
+
+To keep the copies honest:
+- **Every copied file starts with a note:** where it came from (path and
+  commit `8d76435`), why it was copied, and *every* change made.
+- **Changes are kept tiny** so the files can be compared with `diff`:
+  `photos/convert.rs` and `photos/process.rs` are unchanged;
+  `photos/mod.rs` changes one type (a photo belongs to a swatch) and drops
+  an unused serde derive; `palette.rs` became `photo_colors.rs` with its
+  `Swatch` type renamed `MainColor`, because "palette" and "swatch" already
+  mean *colors for sale* here, and one word with two meanings is a bug
+  waiting to happen.
+- **This project's own photo logic lives in its own files** (`material.rs`,
+  `web/photos.rs`), never mixed into the copies.
+- `web/photos.rs` adapts a few functions from Munchiko's (upload prep,
+  serving); its header names them.
+
+## Material photos: colors from the middle
+
+The lesson from the manual approach was that printed color cards don't
+match the material. So a color can have a photo of the real thing, and the
+color can be taken from it.
+
+- **Only the middle of the photo is measured** (`material::MIDDLE`, 60% of
+  the width and height). A photo of a strap usually has a table or hand
+  around it; measured whole, the table can win. The page asks the maker to
+  fill the frame. *Alternative:* let the maker draw a box on the photo.
+  More precise, but needs JavaScript; the macOS/Firefox color panel's own
+  eyedropper covers "this exact spot" for now.
+- **The photo suggests, the maker decides.** Up to four colors are offered
+  with their share ("purple · 56%"); pressing one sets the swatch's color.
+  Nothing changes on its own. Lighting still matters, so the page says
+  "photograph it in daylight".
+- **Still no JavaScript:** uploads are a plain multipart form, and each
+  found color is a submit button carrying its hex.
+- **One photo per color**, replaced by a new upload (UNIQUE in the schema).
+  Several photos in different light could come later.
+- **Photo ids are never reused** (AUTOINCREMENT), because browsers cache
+  `/photos/7` forever; a reused id would show the old picture.
+- **The database never touches files, and files never touch the database.**
+  Deleting a color or palette notes its photos first, deletes the records,
+  then removes the files. A file that can't be removed is only logged (a
+  stray file is harmless; a record pointing at nothing isn't).
+- Tested end to end in headless Firefox: a real HEIC photo through the real
+  form, converted by `sips`, colors found, one clicked.
+
 ## Respecting other people's work
 
 The app was inspired by one company's tool, but the repo contains no

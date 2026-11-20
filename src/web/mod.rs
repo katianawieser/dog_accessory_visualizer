@@ -14,30 +14,49 @@
 //!   [`reject_cross_site`]), because a page you visit can make your own
 //!   browser send requests to localhost.
 //! - No JavaScript yet: the color picker is the browser's own
-//!   `<input type="color">`, which always sends a `#rrggbb` value.
+//!   `<input type="color">`, which always sends a `#rrggbb` value, and photo
+//!   uploads and "use this color" are plain forms.
 
 pub mod forms;
 mod home;
 mod palettes;
+mod photos;
 
 #[cfg(test)]
 mod tests;
 
 use askama::Template;
 use axum::Router;
-use axum::extract::Request;
+use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 
 use crate::db::{DbError, Repository};
+use crate::photos::PhotoStore;
+use crate::photos::convert::PhotoConverter;
 
 /// Everything a handler needs. Axum hands each handler a clone; the
 /// repository's connection pool is shared between clones.
 #[derive(Clone)]
 pub struct AppState {
     pub db: Repository,
+    /// The folder uploaded photos are kept in.
+    pub photos: PhotoStore,
+    /// How HEIC/AVIF uploads are converted. `new` starts with none; `main`
+    /// picks the system's (so tests behave the same on every computer).
+    pub converter: PhotoConverter,
+}
+
+impl AppState {
+    pub fn new(db: Repository, photos: PhotoStore) -> Self {
+        Self {
+            db,
+            photos,
+            converter: PhotoConverter::Unavailable,
+        }
+    }
 }
 
 pub fn router(state: AppState) -> Router {
@@ -53,6 +72,16 @@ pub fn router(state: AppState) -> Router {
             get(palettes::edit_color).post(palettes::update_color),
         )
         .route("/colors/{id}/delete", post(palettes::delete_color))
+        // Only the upload route takes big bodies; every other route keeps
+        // axum's 2 MB default.
+        .route(
+            "/colors/{id}/photo",
+            post(photos::upload).layer(DefaultBodyLimit::max(photos::MAX_UPLOAD_BYTES)),
+        )
+        .route("/colors/{id}/photo/delete", post(photos::delete))
+        .route("/colors/{id}/shade", post(photos::set_shade))
+        .route("/photos/{id}", get(photos::serve))
+        .route("/photos/{id}/thumb", get(photos::serve_thumbnail))
         .route("/static/pico.min.css", get(pico_css))
         .route("/static/style.css", get(style_css))
         .fallback(not_found)
@@ -110,6 +139,8 @@ fn is_cross_site(headers: &HeaderMap) -> bool {
 #[derive(Debug)]
 pub enum AppError {
     NotFound,
+    /// A request no page of ours would send (e.g. a malformed color).
+    BadRequest,
     Internal(String),
 }
 
@@ -143,6 +174,13 @@ impl IntoResponse for AppError {
                 ErrorPage {
                     heading: "Not found",
                     message: "There's nothing at this address.",
+                },
+            ),
+            AppError::BadRequest => (
+                StatusCode::BAD_REQUEST,
+                ErrorPage {
+                    heading: "That didn't work",
+                    message: "The request had a value the app doesn't understand.",
                 },
             ),
             AppError::Internal(detail) => {

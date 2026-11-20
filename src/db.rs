@@ -33,6 +33,7 @@ use sqlx::sqlite::{
 };
 
 use crate::models::*;
+use crate::photos::ImageType;
 
 /// The migrations in `migrations/`, embedded into the binary at compile time,
 /// so the app can bring any database file up to date when it starts.
@@ -313,6 +314,17 @@ impl ShapeColumns {
     }
 }
 
+/// A photo row: (id, content type) for a known swatch.
+fn photo_from_row((id, mime): (i64, String), swatch: SwatchId) -> Result<Photo> {
+    let image_type = ImageType::from_mime(&mime)
+        .ok_or_else(|| DbError::Corrupt(format!("unknown photo type {mime:?}")))?;
+    Ok(Photo {
+        id: PhotoId(id),
+        swatch,
+        image_type,
+    })
+}
+
 /// Exactly one result for a "get by id", else NotFound.
 fn exactly_one<T>(found: Vec<T>, what: &'static str, id: i64) -> Result<T> {
     found
@@ -573,6 +585,107 @@ impl Repository {
         if done.rows_affected() == 0 {
             return Err(DbError::NotFound {
                 what: "color",
+                id: id.0,
+            });
+        }
+        Ok(())
+    }
+
+    // -- Photos of swatches ----------------------------------------------------
+    // Only the records: the files are the web layer's job (via
+    // `photos::PhotoStore`), so the database never touches files.
+
+    /// Records a new photo for a swatch, replacing the one it had (one photo
+    /// per swatch). Returns the new photo and the replaced one, whose files
+    /// the caller removes. In one transaction, so a swatch never has two.
+    pub async fn replace_photo(
+        &self,
+        swatch: SwatchId,
+        image_type: ImageType,
+    ) -> Result<(Photo, Option<Photo>)> {
+        let mut tx = self.pool.begin().await?;
+        let old: Option<(i64, String)> =
+            sqlx::query_as("SELECT id, content_type FROM photos WHERE swatch_id = ?")
+                .bind(swatch.0)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let old = old.map(|row| photo_from_row(row, swatch)).transpose()?;
+        sqlx::query("DELETE FROM photos WHERE swatch_id = ?")
+            .bind(swatch.0)
+            .execute(&mut *tx)
+            .await?;
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO photos (swatch_id, content_type) VALUES (?, ?) RETURNING id",
+        )
+        .bind(swatch.0)
+        .bind(image_type.mime())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| match e.as_database_error() {
+            Some(db) if db.is_foreign_key_violation() => DbError::NotFound {
+                what: "color",
+                id: swatch.0,
+            },
+            _ => DbError::Sqlx(e),
+        })?;
+        tx.commit().await?;
+        Ok((
+            Photo {
+                id: PhotoId(id),
+                swatch,
+                image_type,
+            },
+            old,
+        ))
+    }
+
+    pub async fn get_photo(&self, id: PhotoId) -> Result<Photo> {
+        let row: Option<(i64, i64, String)> =
+            sqlx::query_as("SELECT id, swatch_id, content_type FROM photos WHERE id = ?")
+                .bind(id.0)
+                .fetch_optional(&self.pool)
+                .await?;
+        let (id, swatch, mime) = row.ok_or(DbError::NotFound {
+            what: "photo",
+            id: id.0,
+        })?;
+        photo_from_row((id, mime), SwatchId(swatch))
+    }
+
+    /// The swatch's photo, if it has one.
+    pub async fn photo_of(&self, swatch: SwatchId) -> Result<Option<Photo>> {
+        let row: Option<(i64, String)> =
+            sqlx::query_as("SELECT id, content_type FROM photos WHERE swatch_id = ?")
+                .bind(swatch.0)
+                .fetch_optional(&self.pool)
+                .await?;
+        row.map(|row| photo_from_row(row, swatch)).transpose()
+    }
+
+    /// Photos of every swatch in a palette: for its page, and to remove the
+    /// files when the palette is deleted.
+    pub async fn photos_in_palette(&self, palette: PaletteId) -> Result<Vec<Photo>> {
+        let rows: Vec<(i64, i64, String)> = sqlx::query_as(
+            "SELECT p.id, p.swatch_id, p.content_type
+             FROM photos p JOIN swatches s ON s.id = p.swatch_id
+             WHERE s.palette_id = ? ORDER BY p.id",
+        )
+        .bind(palette.0)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|(id, swatch, mime)| photo_from_row((id, mime), SwatchId(swatch)))
+            .collect()
+    }
+
+    pub async fn delete_photo(&self, id: PhotoId) -> Result<()> {
+        let done = sqlx::query("DELETE FROM photos WHERE id = ?")
+            .bind(id.0)
+            .execute(&self.pool)
+            .await?;
+        if done.rows_affected() == 0 {
+            return Err(DbError::NotFound {
+                what: "photo",
                 id: id.0,
             });
         }
@@ -1054,6 +1167,62 @@ mod tests {
 
         // The template row inserted before the error was rolled back too.
         assert_eq!(count(&db, "templates").await, before);
+    }
+
+    #[tokio::test]
+    async fn a_swatch_has_at_most_one_photo() {
+        let db = seeded().await;
+        let biothane = db.list_palettes().await.unwrap().remove(0).id;
+        let juniper = db.list_swatches(biothane).await.unwrap()[4].id;
+        assert_eq!(db.photo_of(juniper).await.unwrap(), None);
+
+        let (first, replaced) = db.replace_photo(juniper, ImageType::Jpeg).await.unwrap();
+        assert_eq!(replaced, None);
+        assert_eq!(db.photo_of(juniper).await.unwrap(), Some(first));
+        assert_eq!(db.get_photo(first.id).await.unwrap(), first);
+
+        // A new upload replaces it, and hands back the old one to clean up.
+        let (second, replaced) = db.replace_photo(juniper, ImageType::Png).await.unwrap();
+        assert_eq!(replaced, Some(first));
+        assert!(second.id.0 > first.id.0, "ids are never reused");
+        assert_eq!(db.photos_in_palette(biothane).await.unwrap(), vec![second]);
+        assert!(matches!(
+            db.get_photo(first.id).await,
+            Err(DbError::NotFound { .. })
+        ));
+
+        db.delete_photo(second.id).await.unwrap();
+        assert_eq!(db.photo_of(juniper).await.unwrap(), None);
+        assert!(matches!(
+            db.replace_photo(SwatchId(999), ImageType::Jpeg).await,
+            Err(DbError::NotFound { what: "color", .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn deleting_a_swatch_or_palette_takes_its_photo_records() {
+        let db = seeded().await;
+        let spare = Palette {
+            name: "Spare".into(),
+            swatches: vec![
+                Swatch::new("A", "#111111").unwrap(),
+                Swatch::new("B", "#222222").unwrap(),
+            ],
+        };
+        let palette = db.create_palette(&spare).await.unwrap();
+        let swatches = db.list_swatches(palette).await.unwrap();
+        let (a, _) = db
+            .replace_photo(swatches[0].id, ImageType::Jpeg)
+            .await
+            .unwrap();
+        db.replace_photo(swatches[1].id, ImageType::Jpeg)
+            .await
+            .unwrap();
+
+        db.delete_swatch(swatches[0].id).await.unwrap();
+        assert!(db.get_photo(a.id).await.is_err());
+        db.delete_palette(palette).await.unwrap();
+        assert_eq!(count(&db, "photos").await, 0);
     }
 
     #[tokio::test]

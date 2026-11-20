@@ -3,6 +3,8 @@
 
 use dog_accessory_visualizer::db::Repository;
 use dog_accessory_visualizer::demo;
+use dog_accessory_visualizer::photos::PhotoStore;
+use dog_accessory_visualizer::photos::convert::PhotoConverter;
 use dog_accessory_visualizer::web::{AppState, router};
 use std::error::Error;
 
@@ -11,6 +13,8 @@ const DEFAULT_DATABASE_URL: &str = "sqlite:visualizer.db";
 /// Port 3001, so it can run next to Munchiko Calendar (on 3000).
 /// 127.0.0.1 means only this computer can reach it.
 const DEFAULT_ADDRESS: &str = "127.0.0.1:3001";
+/// Where uploaded photos go, unless `PHOTOS_DIR` says otherwise.
+const DEFAULT_PHOTOS_DIR: &str = "photos";
 
 #[tokio::main]
 async fn main() {
@@ -34,7 +38,15 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let listener = tokio::net::TcpListener::bind(&address).await?;
     println!("The visualizer is running at http://{address} (Ctrl+C to stop)");
 
-    axum::serve(listener, router(AppState { db }))
+    let photos_dir = std::env::var("PHOTOS_DIR").unwrap_or_else(|_| DEFAULT_PHOTOS_DIR.into());
+    let mut state = AppState::new(db, PhotoStore::new(&photos_dir));
+    state.converter = PhotoConverter::system();
+    println!(
+        "Photos are kept in {photos_dir}/; HEIC and AVIF photos are {}",
+        state.converter.describe()
+    );
+
+    axum::serve(listener, router(state))
         // Finish requests in progress before stopping on Ctrl+C.
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
