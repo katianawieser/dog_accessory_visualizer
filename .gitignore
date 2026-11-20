@@ -1,0 +1,7 @@
+/target
+
+# SVGs written by `cargo run` (the M1 demo)
+/demo/
+
+# Local SQLite database (plus its write-ahead log files), from M2
+/visualizer.db*

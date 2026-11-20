@@ -1,0 +1,10 @@
+[package]
+name = "dog-accessory-visualizer"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"  # minimum for the 2024 edition
+description = "Design custom biothane leash and collar templates, then let customers try color combinations on them."
+
+# M1 is the pure core (models + SVG drawing), so it needs no dependencies yet.
+# Axum, Askama and sqlx arrive with the web app and storage milestones.
+[dependencies]
