@@ -13,9 +13,25 @@ design file. Here instead:
 - the **customer** taps a color, then taps a part of the leash, and gets a
   clear summary to order from ("Strap: Juniper, Tip: Lilac").
 
+**Highlights**
+
+- **One model for every style:** a product is shapes grouped into parts the
+  customer colors. Single color, two tone and three-part collars are the
+  same thing with a different number of parts; no special cases.
+- **Parts that must match stay matched:** a collar's strap and its pointed
+  end, or a leash's clip, D-ring and rivets, are one part. Pick "Brass" once.
+- **Only real options:** each part offers its own palette (straps get
+  biothane colors, hardware gets metal finishes), out of stock colors can't
+  be picked, and limited ones are flagged.
+- **Sharp drawings at any size:** templates are drawn as SVG by pure Rust
+  code, the same on a phone or a desktop.
+- **Shaped by real use:** the roadmap came from reviewing how I'd been
+  choosing a collar order by hand (asking an AI chat to recolor product
+  photos), and where that broke down.
+
 **Built with** Rust · Axum · SQLite (sqlx, migrations) · Askama
-server-rendered templates · Pico CSS. Design decisions:
-**[docs/DESIGN.md](docs/DESIGN.md)**.
+server-rendered templates · Pico CSS. 53 tests. Design decisions and
+trade-offs: **[docs/DESIGN.md](docs/DESIGN.md)**.
 
 ## Quick start
 
@@ -40,16 +56,13 @@ Settings: `DATABASE_URL` (default `sqlite:visualizer.db`) and `ADDRESS`
   stock). Edit or delete a color from its row. A palette that a template
   still offers can't be deleted; the page says which templates use it.
 
-```
-```
-
 ## How it works
 
 | Idea | What it is | Example |
 |------|-----------|---------|
 | **Template** | A product shape: a canvas plus pieces drawn in order | "Leash: two tone" |
 | **Zone** | A part the customer colors | Strap, Tip, Keeper |
-| **Piece** | One shape, filled by a zone or a fixed color | Tip overlay (zone Tip), rivet (brass) |
+| **Piece** | One shape, filled by a zone or a fixed color | Tip overlay (zone Tip), a hole (always dark) |
 | **Palette** | A named set of swatches; each zone offers one | Biothane, Hardware finish |
 | **Swatch** | A color for sale: name, hex, availability (photo later) | Juniper `#2f6b5e`, Berry (limited) |
 | **Design** | A customer's choice of swatch per zone | Strap: Juniper, Tip: Lilac |
@@ -59,6 +72,24 @@ template has one zone, a two tone one has two. Shapes that must always match
 (a collar's strap and its pointed end) share a zone, and so do a leash's
 clip, D-ring and rivets: choosing "Brass" for the Hardware zone colors them
 all. Out of stock colors can't be chosen; limited ones are flagged.
+
+## Storage
+
+Everything lives in one SQLite file, `visualizer.db`. Its structure is built
+by numbered scripts in [migrations/](migrations/) (each runs once, and every
+table is commented), so an older file is brought up to date when the app
+starts. Five tables:
+
+| Table | Holds | Rules the database itself enforces |
+|-------|-------|-------------------------------------|
+| `palettes` | Biothane, Hardware finish | names are unique, ignoring capitals |
+| `swatches` | the colors, in the maker's order | color is `#rrggbb`; name unique within its palette; deleted with their palette |
+| `templates` | name and canvas size | size is more than 0 |
+| `zones` | a template's parts (Strap, Tip...) and the palette each offers | a palette can't be deleted while a part offers it |
+| `pieces` | the shapes, in drawing order | each shape has exactly its own measurements; a piece is a part *or* a fixed color, never both; it can only use a part of its own template |
+
+Only `src/db.rs` talks to the database. Saving a template replaces its parts
+and shapes in one transaction, so a template is never half saved.
 
 ## Roadmap
 
