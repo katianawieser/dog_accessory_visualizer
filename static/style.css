@@ -1,0 +1,74 @@
+/* Visualizer styles, on top of Pico CSS. */
+
+:root {
+  --viz-limited: #b45309;
+  --viz-muted-bg: rgba(127, 127, 127, 0.08);
+  --viz-danger: #dc2626;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --viz-limited: #fbbf24;
+    --viz-danger: #f87171;
+  }
+}
+
+.brand { font-weight: 700; }
+
+/* A color: dot + name (+ note). */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0 0.6rem 0.4rem 0;
+  white-space: nowrap;
+}
+.dot {
+  display: inline-block;
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+  /* An outline so light colors (Snow) still show on a light page. */
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+  flex-shrink: 0;
+}
+.chip-note { color: var(--viz-limited); }
+.chip.out-of-stock .dot { outline: 2px dashed var(--pico-muted-color); outline-offset: 1px; opacity: 0.5; }
+.chip.out-of-stock .chip-name { text-decoration: line-through; color: var(--pico-muted-color); }
+.chip.out-of-stock .chip-note { color: var(--pico-muted-color); }
+
+.chips { display: flex; flex-wrap: wrap; }
+
+/* Templates on the home page: as many columns as fit. */
+.template-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: 1rem;
+}
+.template-card .drawing {
+  background: var(--viz-muted-bg);
+  border-radius: var(--pico-border-radius);
+  padding: 0.5rem;
+}
+.template-card .drawing svg { display: block; width: 100%; height: 18rem; }
+.zones { list-style: none; padding: 0; margin: 0.75rem 0 0; }
+.zones li { list-style: none; display: flex; gap: 0.5rem; align-items: center; }
+.zone-name { min-width: 5.5rem; font-weight: 600; }
+.problems { color: var(--viz-danger); }
+
+/* A text box and its button on one line. */
+.inline-form { display: flex; gap: 0.5rem; }
+.inline-form input { margin-bottom: 0; }
+.inline-form button { width: auto; margin-bottom: 0; white-space: nowrap; }
+
+/* The color picker is a box, not a full-width bar. */
+input[type="color"] { height: 2.8rem; padding: 0.2rem; }
+
+.actions { display: flex; gap: 0.5rem; align-items: center; }
+.actions > * { width: auto; }
+
+.form-errors { border-left: 4px solid var(--viz-danger); }
+.form-errors ul { margin: 0; }
+
+button.danger { --pico-color: var(--viz-danger); --pico-border-color: var(--viz-danger); }
+.blockers { border-left: 4px solid var(--viz-limited); }

@@ -5,7 +5,13 @@ edition = "2024"
 rust-version = "1.85"  # minimum for the 2024 edition
 description = "Design custom biothane leash and collar templates, then let customers try color combinations on them."
 
-# Same versions as Munchiko Calendar. Axum and Askama arrive with the web app.
+# Same versions as Munchiko Calendar.
 [dependencies]
+askama = "0.14.0"
+axum = "0.8.9"
 sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
-tokio = { version = "1.53.2", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1.53.2", features = ["macros", "rt-multi-thread", "net", "signal"] }
+
+[dev-dependencies]
+# `oneshot`: send a request straight to the app in tests, no network.
+tower = { version = "0.5.3", features = ["util"] }

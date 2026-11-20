@@ -491,6 +491,37 @@ impl Design {
             .iter()
             .all(|(_, s)| s.is_some())
     }
+
+    /// Example colors for a preview: zones take their palette's orderable
+    /// colors in turn, so two zones sharing a palette get *different* colors
+    /// (a two tone preview shouldn't look single color). Wraps around when a
+    /// palette runs out; zones whose palette has nothing orderable stay
+    /// unpainted.
+    pub fn starter(template: &Template, palettes: &[Palette]) -> Design {
+        let mut design = Design::new();
+        // How many zones have taken a color from each palette so far.
+        let mut taken: BTreeMap<String, usize> = BTreeMap::new();
+        for zone in &template.zones {
+            let Some(palette) = find_palette(palettes, &zone.palette) else {
+                continue;
+            };
+            let orderable: Vec<&Swatch> = palette
+                .swatches
+                .iter()
+                .filter(|s| s.availability != Availability::OutOfStock)
+                .collect();
+            if orderable.is_empty() {
+                continue;
+            }
+            let turn = taken.entry(palette.name.to_lowercase()).or_default();
+            let swatch = orderable[*turn % orderable.len()];
+            *turn += 1;
+            design
+                .choices
+                .insert(zone.name.clone(), swatch.name.clone());
+        }
+        design
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -787,6 +818,41 @@ mod tests {
         d.paint(&t, &palettes, "Strap", "Berry").unwrap();
         let (_, chosen) = d.summary(&t, &palettes)[0];
         assert_eq!(chosen.unwrap().availability, Availability::Limited);
+    }
+
+    #[test]
+    fn starter_design_gives_each_zone_the_next_orderable_color() {
+        let t = &demo::templates()[1];
+        let mut palettes = demo::palettes();
+        // Cherry sold out (skipped), Tangerine limited (still fine to show).
+        palettes[0].swatches[0].availability = Availability::OutOfStock;
+        palettes[0].swatches[1].availability = Availability::Limited;
+        palettes[1].swatches.clear(); // no hardware finishes at all
+
+        let d = Design::starter(t, &palettes);
+        let names: Vec<_> = d
+            .summary(t, &palettes)
+            .into_iter()
+            .map(|(zone, s)| (zone, s.map(|s| s.name.as_str())))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("Strap", Some("Tangerine")),
+                ("Tip", Some("Marigold")),
+                ("Hardware", None)
+            ]
+        );
+    }
+
+    #[test]
+    fn starter_design_wraps_around_a_short_palette() {
+        let t = &demo::templates()[2]; // collar: Strap, Tip, Keeper from Biothane
+        let mut palettes = demo::palettes();
+        palettes[0].swatches.truncate(2); // only Cherry and Tangerine
+        let d = Design::starter(t, &palettes);
+        let keeper = d.swatch_for(t, &palettes, "Keeper").unwrap();
+        assert_eq!(keeper.name, "Cherry");
     }
 
     #[test]

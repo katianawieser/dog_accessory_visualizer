@@ -1,13 +1,16 @@
-//! M2 demo: opens (or creates) the database, adds the examples to a new one,
-//! then draws every saved template with an example color choice into
-//! `demo/*.svg`, so you can open them in a browser. (The web app replaces
-//! this in M4/M5.)
+//! Starts the web app: opens (or creates) the database, adds the examples to
+//! a brand-new one, and serves the pages until Ctrl+C.
 
-use dog_accessory_visualizer::{db::Repository, demo, models::Design, render};
-use std::{error::Error, fs, path::Path};
+use dog_accessory_visualizer::db::Repository;
+use dog_accessory_visualizer::demo;
+use dog_accessory_visualizer::web::{AppState, router};
+use std::error::Error;
 
 /// The database file, unless `DATABASE_URL` says otherwise.
 const DEFAULT_DATABASE_URL: &str = "sqlite:visualizer.db";
+/// Port 3001, so it can run next to Munchiko Calendar (on 3000).
+/// 127.0.0.1 means only this computer can reach it.
+const DEFAULT_ADDRESS: &str = "127.0.0.1:3001";
 
 #[tokio::main]
 async fn main() {
@@ -27,65 +30,15 @@ async fn run() -> Result<(), Box<dyn Error>> {
         println!("New database: added the example palettes and templates");
     }
 
-    let palettes: Vec<_> = db
-        .list_palettes()
-        .await?
-        .into_iter()
-        .map(|p| p.item)
-        .collect();
-    let out_dir = Path::new("demo");
-    fs::create_dir_all(out_dir)?;
+    let address = std::env::var("ADDRESS").unwrap_or_else(|_| DEFAULT_ADDRESS.into());
+    let listener = tokio::net::TcpListener::bind(&address).await?;
+    println!("The visualizer is running at http://{address} (Ctrl+C to stop)");
 
-    // A customer's choices, applied by zone name; templates without a zone
-    // (the single color leash has no Tip) simply skip it.
-    let choices = [
-        ("Strap", "Juniper"),
-        ("Tip", "Lilac"),
-        ("Keeper", "Marigold"),
-        ("Hardware", "Brass"),
-    ];
-
-    for saved in db.list_templates().await? {
-        let template = saved.item;
-        let problems = template.problems(&palettes);
-        if !problems.is_empty() {
-            eprintln!("{} has problems:", template.name);
-            for p in problems {
-                eprintln!("  - {p}");
-            }
-            continue;
-        }
-
-        let mut design = Design::new();
-        for (zone, swatch) in choices {
-            if template.zone(zone).is_some() {
-                design.paint(&template, &palettes, zone, swatch)?;
-            }
-        }
-
-        let file = out_dir.join(format!("{}.svg", slug(&template.name)));
-        fs::write(&file, render::svg(&template, &design, &palettes))?;
-
-        let summary: Vec<String> = design
-            .summary(&template, &palettes)
-            .into_iter()
-            .map(|(zone, s)| format!("{zone}: {}", s.map_or("(none)", |s| s.name.as_str())))
-            .collect();
-        println!(
-            "{:<22} {}  →  {}",
-            template.name,
-            summary.join(", "),
-            file.display()
-        );
-    }
+    axum::serve(listener, router(AppState { db }))
+        // Finish requests in progress before stopping on Ctrl+C.
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
     Ok(())
-}
-
-/// "Leash: two tone" → "leash-two-tone"
-fn slug(name: &str) -> String {
-    name.to_lowercase()
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect::<Vec<_>>()
-        .join("-")
 }

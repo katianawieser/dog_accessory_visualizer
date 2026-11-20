@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}{{ name }}{% endblock %}
+{% block content %}
+<nav aria-label="breadcrumb"><ul><li><a href="/palettes">Colors</a></li><li>{{ name }}</li></ul></nav>
+<h1>{{ name }}</h1>
+
+<table class="colors">
+  <thead><tr><th>Color</th><th>Hex</th><th></th></tr></thead>
+  <tbody>
+    {% for row in colors %}
+    {% let chip = row.chip %}
+    <tr>
+      <td>{% include "chip.html" %}</td>
+      <td><code>{{ chip.hex }}</code></td>
+      <td><a href="{{ row.edit_href }}">Edit</a></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% if colors.is_empty() %}<p><em>No colors yet. Add the first one below.</em></p>{% endif %}
+
+<article id="add-color">
+  <header><strong>Add a color</strong></header>
+  {% let errors = color_errors %}
+  {% include "form_errors.html" %}
+  <form method="post" action="/palettes/{{ id }}/colors">
+    <div class="grid">
+      <label>Name
+        <input type="text" name="name" value="{{ new_color.name }}" required>
+      </label>
+      <label>Color
+        <input type="color" name="hex" value="{{ new_color.hex }}">
+      </label>
+      {% include "availability_select.html" %}
+    </div>
+    <button type="submit">Add color</button>
+  </form>
+  <small>Screen colors are approximate: pick the shade from a photo of the
+    real material if you can, not from a printed color card.</small>
+</article>
+
+<article>
+  <header><strong>Rename</strong></header>
+  {% let errors = rename_errors %}
+  {% include "form_errors.html" %}
+  <form method="post" action="/palettes/{{ id }}/rename" class="inline-form">
+    <input type="text" name="name" value="{{ rename_value }}" aria-label="Palette name" required>
+    <button type="submit" class="secondary">Rename</button>
+  </form>
+</article>
+
+{% if used_by.is_empty() %}
+<form method="post" action="/palettes/{{ id }}/delete" onsubmit="return confirm('Delete this palette and all its colors?')">
+  <button type="submit" class="danger outline">Delete palette</button>
+</form>
+{% else %}
+<article class="blockers">
+  <header><strong>Can't delete this palette yet</strong></header>
+  <p>These templates offer it for one of their parts:</p>
+  <ul>{% for t in used_by %}<li>{{ t }}</li>{% endfor %}</ul>
+  <small>Change those parts to another palette first (template editing comes in M4).</small>
+</article>
+{% endif %}
+{% endblock %}

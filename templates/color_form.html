@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ fields.name }}{% endblock %}
+{% block content %}
+<nav aria-label="breadcrumb"><ul>
+  <li><a href="/palettes">Colors</a></li>
+  <li><a href="{{ palette_href }}">{{ palette_name }}</a></li>
+  <li>Edit color</li>
+</ul></nav>
+<h1>Edit color</h1>
+
+{% include "form_errors.html" %}
+<form method="post" action="{{ action }}">
+  <div class="grid">
+    <label>Name
+      <input type="text" name="name" value="{{ fields.name }}" required>
+    </label>
+    <label>Color
+      <input type="color" name="hex" value="{{ fields.hex }}">
+    </label>
+    {% include "availability_select.html" %}
+  </div>
+  <div class="actions">
+    <button type="submit">Save</button>
+    <a href="{{ palette_href }}" role="button" class="secondary outline">Cancel</a>
+  </div>
+</form>
+
+<form method="post" action="{{ delete_action }}" onsubmit="return confirm('Delete this color?')">
+  <button type="submit" class="danger outline">Delete color</button>
+</form>
+{% endblock %}

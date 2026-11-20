@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Templates{% endblock %}
+{% block content %}
+<hgroup>
+  <h1>Templates</h1>
+  <p>Each product, drawn with example colors from each part's palette. The
+    template editor and the customer view are next on the roadmap.</p>
+</hgroup>
+
+{% if templates.is_empty() %}
+<p>No templates yet.</p>
+{% endif %}
+
+<div class="template-grid">
+  {% for t in templates %}
+  <article class="template-card">
+    <header><strong>{{ t.name }}</strong></header>
+    {# render::svg escapes every name itself, so the markup goes in as is. #}
+    <div class="drawing">{{ t.svg|safe }}</div>
+    <ul class="zones">
+      {% for (zone, chip) in t.zones %}
+      <li><span class="zone-name">{{ zone }}</span>
+        {% if let Some(chip) = chip %}{% include "chip.html" %}{% else %}<em>no color</em>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% if !t.problems.is_empty() %}
+    <footer class="problems">
+      <strong>Needs fixing:</strong>
+      <ul>{% for p in t.problems %}<li>{{ p }}</li>{% endfor %}</ul>
+    </footer>
+    {% endif %}
+  </article>
+  {% endfor %}
+</div>
+
+<h2>Palettes</h2>
+<ul>
+  {% for p in palettes %}
+  <li><a href="{{ p.href }}">{{ p.name }}</a> ({{ p.chips.len() }} colors)</li>
+  {% endfor %}
+</ul>
+{% endblock %}

@@ -111,6 +111,31 @@ code that knows SQL. Tests run every query against in-memory SQLite.
 - Sizes of 0 are allowed in the database on purpose: the template checks
   explain that problem in words, which a CHECK failure can't.
 
+## Web: server-rendered pages, no JavaScript (yet)
+
+Same approach as Munchiko Calendar: Axum serves HTML rendered by Askama
+templates (compiled into Rust, so a template typo is a build error), with
+Pico CSS for a clean default look. Forms follow Post/Redirect/Get; a mistake
+re-shows the form with the input kept, every problem listed, and status 422.
+
+- **The color picker is the browser's own `<input type="color">`.** It
+  always sends `#rrggbb`, works on phones, and needs no script. Rust still
+  checks it (`Hex::parse`), since anyone can send any form.
+- **The SVG drawings are included in the page unescaped** (`|safe`), which is
+  normally a red flag. It's safe here because `render::svg` escapes every
+  name itself, and a test feeds it `<script>`-style names to prove it.
+- **Cross-site form check:** the app only listens on 127.0.0.1, but a web
+  page you visit could still make your browser post to it. Browsers label
+  where a request came from (`Sec-Fetch-Site`, `Origin`); changes from
+  anywhere but our own pages get 403.
+- **Deleting a palette in use** hides the button and names the templates
+  that offer it, instead of failing; a forced request still gets 409.
+- **Preview colors** (`Design::starter`): parts sharing a palette take its
+  orderable colors in turn. The first version gave every part the first
+  color, which made a two tone leash look single color, the very thing the
+  preview exists to show.
+- Port 3001, so it runs next to Munchiko Calendar (3000).
+
 ## Respecting other people's work
 
 The app was inspired by one company's tool, but the repo contains no

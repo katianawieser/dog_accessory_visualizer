@@ -1,0 +1,7 @@
+{# One color: a swatch of the shade, its name, and a note if it isn't simply
+   available. Expects `chip` (a ChipView). #}
+<span class="chip {{ chip.class }}" title="{{ chip.hex }}{% if let Some(note) = chip.note %} · {{ note }}{% endif %}">
+  <span class="dot" style="background: {{ chip.hex }}"></span>
+  <span class="chip-name">{{ chip.name }}</span>
+  {% if let Some(note) = chip.note %}<small class="chip-note">{{ note }}</small>{% endif %}
+</span>

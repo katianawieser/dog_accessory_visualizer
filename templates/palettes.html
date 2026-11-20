@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Colors{% endblock %}
+{% block content %}
+<hgroup>
+  <h1>Colors</h1>
+  <p>Colors are grouped into palettes. Each part of a template (a strap, a
+    tip, the hardware) offers the colors of one palette.</p>
+</hgroup>
+
+{% for p in palettes %}
+<article>
+  <header>
+    <a href="{{ p.href }}"><strong>{{ p.name }}</strong></a>
+    · {{ p.chips.len() }} colors
+    {% if !p.used_by.is_empty() %}<br><small>Used by {{ p.used_by }}</small>{% endif %}
+  </header>
+  <div class="chips">
+    {% for chip in p.chips %}{% include "chip.html" %}{% endfor %}
+    {% if p.chips.is_empty() %}<em>No colors yet.</em>{% endif %}
+  </div>
+</article>
+{% endfor %}
+
+<article>
+  <header><strong>New palette</strong></header>
+  {% include "form_errors.html" %}
+  <form method="post" action="/palettes" class="inline-form">
+    <input type="text" name="name" value="{{ new_name }}" placeholder="e.g. Waterproof webbing" aria-label="Palette name" required>
+    <button type="submit">Add palette</button>
+  </form>
+</article>
+{% endblock %}

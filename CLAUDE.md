@@ -82,6 +82,26 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   (`DATABASE_URL`), seeds a new db only, draws `demo/*.svg`. Demo: Biothane
   (15, Berry limited, Rose out of stock) + Hardware finish (Silver, Brass,
   Black); Hardware zone on all templates. 33 tests, clippy + fmt clean.
+- **M3 split** (Katiana said "proceed"; the photo-code question waits for M3b):
+  M3a web + palette/color pages, M3b material photo sets a color.
+- **M3a done:** Axum 0.8 + Askama 0.14 + Pico (copied from Munchiko's
+  `static/`), port **3001** (`ADDRESS`; Munchiko uses 3000). `src/web/`:
+  `mod.rs` (router, `reject_cross_site`, `AppError` NotFound/Internal,
+  `render(status, page)`), `forms.rs` (`FormData`, `ColorFields`
+  from_form/from_swatch/to_swatch (all problems)/availability_choices; pure
+  + tests), `home.rs` (template cards: SVG via `|safe`, zone chips,
+  problems), `palettes.rs` (`ChipView`, `PaletteSummary`, `used_by`;
+  /palettes list+create, /palettes/{id} show/rename/delete (409 + names when
+  in use)/colors add, /colors/{id} edit/update/delete; DB Duplicate/Invalid →
+  422 form message via `form_problem`). UI says "color", code says "swatch".
+  `Repository::get_swatch` (with its PaletteId). `DbError::Duplicate` Display
+  is now a sentence ("There's already a color called \"x\"."). `Design::starter`
+  (zones sharing a palette take its orderable colors in turn, wrapping).
+  No JS: `<input type="color">`. 53 tests. Checked in headless Chrome
+  (desktop + 375px via iframes: headless Chrome won't make a window narrower
+  than ~500px, so a narrow --window-size screenshot looks cut off; it isn't).
+  Gotcha: text typed in a template isn't escaped ("Can't"), values are
+  (`&#39;`, `&#34;`, `&#60;`).
 
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking

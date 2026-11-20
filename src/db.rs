@@ -69,7 +69,7 @@ impl fmt::Display for DbError {
                 write!(f, "{what} #{id} is still in use, so it can't be deleted")
             }
             DbError::Duplicate { what, name } => {
-                write!(f, "there's already a {what} called \"{name}\"")
+                write!(f, "There's already a {what} called \"{name}\".")
             }
             DbError::Invalid(msg) => f.write_str(msg),
             DbError::Corrupt(msg) => write!(f, "unexpected data in the database: {msg}"),
@@ -541,6 +541,28 @@ impl Repository {
             });
         }
         Ok(())
+    }
+
+    /// One swatch, and the palette it belongs to (for the edit page).
+    pub async fn get_swatch(&self, id: SwatchId) -> Result<(PaletteId, Saved<SwatchId, Swatch>)> {
+        let row: Option<SwatchRow> = sqlx::query_as(
+            "SELECT id, palette_id, name, hex, availability FROM swatches WHERE id = ?",
+        )
+        .bind(id.0)
+        .fetch_optional(&self.pool)
+        .await?;
+        let row = row.ok_or(DbError::NotFound {
+            what: "color",
+            id: id.0,
+        })?;
+        let palette = PaletteId(row.palette_id);
+        Ok((
+            palette,
+            Saved {
+                id,
+                item: row.into_model()?,
+            },
+        ))
     }
 
     pub async fn delete_swatch(&self, id: SwatchId) -> Result<()> {
@@ -1061,6 +1083,11 @@ mod tests {
                 id: gold,
                 item: limited
             }
+        );
+
+        assert_eq!(
+            db.get_swatch(gold).await.unwrap(),
+            (hardware, list[3].clone())
         );
 
         db.delete_swatch(gold).await.unwrap();
