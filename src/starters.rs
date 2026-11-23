@@ -7,7 +7,11 @@
 //!
 //! Starters don't know which palettes exist; the caller says which palette
 //! the strap parts and the hardware take their colors from.
+//!
+//! The first starters (M4a) are drawn shape by shape. The ones added in M4e
+//! are built from components (`components.rs`) at a chosen strap width.
 
+use crate::components::{self, StrapWidth};
 use crate::models::{Fill, Hex, Piece, Shape, Side, Template, Zone};
 
 /// A fixed color for the swivel (it isn't part of the hardware finish here).
@@ -25,15 +29,44 @@ pub enum Starter {
     LeashSingle,
     LeashTwoTone,
     CollarTwoTone,
+    /// Built from components (M4e), at a strap width:
+    ClassicCollar,
+    FiClassicCollar,
+    FiQuickReleaseCollar,
+    LeashWithHandle,
 }
 
 impl Starter {
-    pub const ALL: [Starter; 4] = [
+    pub const ALL: [Starter; 8] = [
         Starter::Blank,
         Starter::LeashSingle,
         Starter::LeashTwoTone,
         Starter::CollarTwoTone,
+        Starter::ClassicCollar,
+        Starter::FiClassicCollar,
+        Starter::FiQuickReleaseCollar,
+        Starter::LeashWithHandle,
     ];
+
+    /// Built from components, so the strap width matters.
+    pub fn uses_width(self) -> bool {
+        self.build_at(StrapWidth::W5_8).is_some()
+    }
+
+    fn build_at(self, width: StrapWidth) -> Option<components::Build> {
+        Some(match self {
+            Starter::ClassicCollar => components::classic_collar(width),
+            Starter::FiClassicCollar => components::fi_classic_collar(width),
+            Starter::FiQuickReleaseCollar => components::fi_quick_release_collar(width),
+            Starter::LeashWithHandle => components::leash_with_handle(width),
+            Starter::Blank
+            | Starter::LeashSingle
+            | Starter::LeashTwoTone
+            | Starter::CollarTwoTone => {
+                return None;
+            }
+        })
+    }
 
     /// The value a form sends.
     pub fn key(self) -> &'static str {
@@ -42,6 +75,10 @@ impl Starter {
             Starter::LeashSingle => "leash-single",
             Starter::LeashTwoTone => "leash-two-tone",
             Starter::CollarTwoTone => "collar-two-tone",
+            Starter::ClassicCollar => "classic-collar",
+            Starter::FiClassicCollar => "fi-classic-collar",
+            Starter::FiQuickReleaseCollar => "fi-quick-release-collar",
+            Starter::LeashWithHandle => "leash-with-handle",
         }
     }
 
@@ -56,19 +93,28 @@ impl Starter {
             Starter::LeashSingle => "Leash · single color",
             Starter::LeashTwoTone => "Leash · two tone",
             Starter::CollarTwoTone => "Collar · two tone",
+            Starter::ClassicCollar => "Collar · classic buckle (built from components)",
+            Starter::FiClassicCollar => "Fi collar · classic buckle (built from components)",
+            Starter::FiQuickReleaseCollar => "Fi collar · quick release (built from components)",
+            Starter::LeashWithHandle => "Leash · with handle (built from components)",
         }
     }
 
     /// A new template named `name`. Strap-like parts offer `strap_palette`,
     /// the hardware part offers `hardware_palette`. `size` is used only for
-    /// a blank canvas (starters have their own).
+    /// a blank canvas (starters have their own), `width` only by starters
+    /// built from components.
     pub fn build(
         self,
         name: &str,
         strap_palette: &str,
         hardware_palette: &str,
         size: (u32, u32),
+        width: StrapWidth,
     ) -> Template {
+        if let Some(build) = self.build_at(width) {
+            return build.template(name, strap_palette, hardware_palette);
+        }
         let zone = |zone: &str, palette: &str| Zone::new(zone, palette);
         let (width, height, zones, pieces) = match self {
             Starter::Blank => (size.0, size.1, vec![], vec![]),
@@ -102,6 +148,10 @@ impl Starter {
                 ],
                 collar_pieces(),
             ),
+            Starter::ClassicCollar
+            | Starter::FiClassicCollar
+            | Starter::FiQuickReleaseCollar
+            | Starter::LeashWithHandle => unreachable!("built from components above"),
         };
         Template {
             name: name.trim().to_string(),
@@ -312,7 +362,13 @@ mod tests {
     fn every_starter_but_blank_is_a_valid_template() {
         let palettes = demo::palettes();
         for starter in Starter::ALL {
-            let t = starter.build("New", demo::BIOTHANE, demo::HARDWARE, (100, 50));
+            let t = starter.build(
+                "New",
+                demo::BIOTHANE,
+                demo::HARDWARE,
+                (100, 50),
+                StrapWidth::W5_8,
+            );
             let problems = t.problems(&palettes);
             if starter == Starter::Blank {
                 // A blank canvas has no parts yet: that's its one problem.
@@ -326,7 +382,13 @@ mod tests {
 
     #[test]
     fn starters_use_the_palettes_they_are_given() {
-        let t = Starter::LeashTwoTone.build(" My leash ", "Webbing", "Metals", BLANK_SIZE);
+        let t = Starter::LeashTwoTone.build(
+            " My leash ",
+            "Webbing",
+            "Metals",
+            BLANK_SIZE,
+            StrapWidth::W1,
+        );
         assert_eq!(t.name, "My leash");
         let palettes: Vec<_> = t
             .zones

@@ -431,6 +431,48 @@ Checked in headless Firefox by doing a real task (copy the collar, add a
 shape, drag, resize, nudge, undo, copy/paste, delete the copy, type in a
 box, save), after the lesson from the first real use.
 
+## Components and standard widths (M4e-2)
+
+Katiana's ask after trying the editor: shapes that **move as one**, a
+**component tray**, and no fiddly resizing, because biothane comes in
+standard widths (3/8", 1/2", 5/8", 3/4", 1", 1.5", as sold by makers in
+the Fi maker marketplace) and everything on a collar is sized from it.
+
+**Decided (2026-11-23):** a template can be *built* from components
+(`components.rs`, pure). A `Build` is a strap width, a direction (a collar
+lies across, a leash hangs down) and components, each placed **at a
+distance along the strap**. Each component is a Rust function that draws
+its shapes from the width: a keeper is a bit wider than the strap, a
+buckle frame 1.5× the width, rivets scale, the Fi mount's keepers fit the
+strap while the tracker itself has a fixed size. Components stay **live**
+(her choice): change the width and everything redraws (stored in M4e-3).
+
+- **Parts vs components.** Parts stay color-only; components are the
+  "move as one" unit. They can't be the same thing: a Fi mount mixes
+  parts (two keepers, hardware rivets, a fixed-black tracker).
+- **Positions along the strap, not x/y.** A component can only slide along
+  the strap, which is the snapping the editor needs (M4f): a keeper always
+  sits centred on the strap. Drawing happens in strap coordinates and one
+  helper maps them to x/y for either direction.
+- **Units are millimetres for widths; lengths are drawing lengths.** A real
+  1.8 m leash at 16 mm wide would be a hairline, so lengths are shortened.
+- **Rounding edges, not sizes.** Shapes are computed in fractions and
+  rounded at the end. Rounding each piece's position and size separately
+  left 1-unit gaps or overlaps where pieces meet (a strap and its point,
+  Strap A and Strap B); rounding the *edges* keeps neighbours touching. A
+  test caught it (360 vs 361).
+- **The Fi collar's structure** comes from maker diagrams Katiana shared
+  (used for structure only): Strap A (buckle, strapkeeper, D-ring,
+  nameplate) and Strap B (tail) joined through the tracker, a keeper with
+  clipped corners and two rivets on each side. Up to 7 colored parts.
+- **The first examples stay hand-drawn for now.** The three M4a examples
+  are what the request tests are built around; the component-built ones
+  (classic collar, Fi classic, Fi quick release, leash with handle) are
+  added next to them. Converting the old ones is decided with M4e-3.
+- Tested: every example at every width has no problems and fits its
+  canvas; a wider strap makes every part bigger while lengths stay; moving
+  one component moves only its shapes; parts get the right palettes.
+
 ## Respecting other people's work
 
 The app was inspired by one company's tool, but the repo contains no

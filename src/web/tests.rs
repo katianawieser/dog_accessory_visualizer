@@ -90,11 +90,11 @@ async fn templates_page_draws_every_template_with_example_colors() {
     let (app, _) = setup().await;
     let reply = get(&app, "/templates").await;
     assert_eq!(reply.status, StatusCode::OK);
-    for name in ["Leash: single color", "Leash: two tone", "Collar: two tone"] {
-        assert!(reply.html.contains(name), "{name}");
+    for name in demo::templates().iter().map(|t| t.name.clone()) {
+        assert!(reply.html.contains(&name), "{name}");
     }
     // Real SVG, not escaped text, with tappable zones.
-    assert_eq!(reply.html.matches("<svg ").count(), 3);
+    assert_eq!(reply.html.matches("<svg ").count(), demo::templates().len());
     assert!(reply.html.contains(r#"data-zone="Hardware""#));
     // Parts sharing a palette take its colors in turn: Cherry, Tangerine...
     assert!(reply.html.contains(r##"fill="#c8323c""##), "Cherry strap");
@@ -114,9 +114,9 @@ async fn palettes_page_lists_colors_with_availability() {
     assert!(reply.html.contains("Limited stock"), "Berry");
     assert!(reply.html.contains("chip out-of-stock"), "Rose");
     assert!(
-        reply
-            .html
-            .contains("Used by Collar: two tone, Leash: single color, Leash: two tone")
+        reply.html.contains(
+            "Used by Collar: classic buckle, Collar: two tone, Fi collar: classic buckle"
+        )
     );
 }
 
@@ -568,8 +568,10 @@ async fn a_malformed_shade_is_refused() {
 // ---------------------------------------------------------------------------
 
 /// Template ids follow the seed order: leash single 1, leash two tone 2,
-/// collar 3.
+/// collar 3, then the four built from components (4–7).
 const LEASH_TWO_TONE: i64 = 2;
+/// The first id a new template gets.
+const NEXT_ID: i64 = 8;
 
 #[tokio::test]
 async fn a_new_template_from_each_starter() {
@@ -583,11 +585,16 @@ async fn a_new_template_from_each_starter() {
 
     let reply = post(&app, "/templates", &form("collar-two-tone", "Wide+collar")).await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER);
-    assert_eq!(reply.location.as_deref(), Some("/templates/4"));
-    let collar = db.get_template(TemplateId(4)).await.unwrap().item;
+    assert_eq!(reply.location, Some(format!("/templates/{NEXT_ID}")));
+    let collar = db.get_template(TemplateId(NEXT_ID)).await.unwrap().item;
     assert_eq!(collar.name, "Wide collar");
     assert_eq!(collar.zones.len(), 4);
-    assert!(get(&app, "/templates/4").await.html.contains("✓ Ready"));
+    assert!(
+        get(&app, &format!("/templates/{NEXT_ID}"))
+            .await
+            .html
+            .contains("✓ Ready")
+    );
 
     // Blank: its own size, no parts, so it's a draft.
     let reply = post(
@@ -596,13 +603,13 @@ async fn a_new_template_from_each_starter() {
         "name=Harness&start=blank&width=500&height=300",
     )
     .await;
-    assert_eq!(reply.location.as_deref(), Some("/templates/5"));
-    let blank = db.get_template(TemplateId(5)).await.unwrap().item;
+    assert_eq!(reply.location, Some(format!("/templates/{}", NEXT_ID + 1)));
+    let blank = db.get_template(TemplateId(NEXT_ID + 1)).await.unwrap().item;
     assert_eq!(
         (blank.width, blank.height, blank.pieces.len()),
         (500, 300, 0)
     );
-    let page = get(&app, "/templates/5").await.html;
+    let page = get(&app, &format!("/templates/{}", NEXT_ID + 1)).await.html;
     assert!(page.contains("To fix before customers can use it"));
     assert!(page.contains("Add at least one part the customer can color."));
     assert!(
@@ -1095,4 +1102,43 @@ async fn duplicating_a_shape_shows_the_copy_unsaved() {
     );
     assert!(reply.html.contains("Not saved yet."));
     assert_eq!(two_tone(&db).await, t, "nothing saved");
+}
+
+#[tokio::test]
+async fn a_fi_collar_starter_at_a_chosen_width() {
+    let (app, db) = setup().await;
+    let form = |width: &str| {
+        format!(
+            "name=Fi+{width}&start=fi-classic-collar&strap_width={width}\
+             &strap_palette=Biothane&hardware_palette=Hardware+finish&width=240&height=640"
+        )
+    };
+    let narrow = post(&app, "/templates", &form("5/8")).await;
+    let wide = post(&app, "/templates", &form("1")).await;
+    let get_t = |reply: &Reply| {
+        let id: i64 = reply
+            .location
+            .as_ref()
+            .unwrap()
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        TemplateId(id)
+    };
+    let narrow = db.get_template(get_t(&narrow)).await.unwrap().item;
+    let wide = db.get_template(get_t(&wide)).await.unwrap().item;
+    let strap_height = |t: &Product| {
+        let (_, top, _, bottom) = t.pieces[0].shape.bounds();
+        bottom - top
+    };
+    assert_eq!((strap_height(&narrow), strap_height(&wide)), (16, 25));
+    assert!(narrow.zone("Fi keeper B").is_some());
+    assert!(wide.problems(&demo::palettes()).is_empty());
+
+    // A width that isn't one of the standard ones is refused.
+    let reply = post(&app, "/templates", &form("7/8")).await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(reply.html.contains("Choose a strap width."));
 }

@@ -31,6 +31,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use super::forms::{FormData, OptionView, size};
 use super::palettes::ChipView;
 use super::{AppError, AppState, render};
+use crate::components::StrapWidth;
 use crate::db::DbError;
 use crate::editing::{
     FIXED, FIXED_USES, PartRow, PieceRow, SHAPES, SIDES, add_row, apply_parts, apply_pieces,
@@ -159,6 +160,8 @@ struct NewFields {
     copy_of: String,
     strap_palette: String,
     hardware_palette: String,
+    /// A strap width key ("5/8"), for starters built from components.
+    strap_width: String,
     width: String,
     height: String,
 }
@@ -176,6 +179,7 @@ struct NewTemplatePage {
     starts: Vec<StartOption>,
     copy_checked: bool,
     copies: Vec<OptionView>,
+    strap_widths: Vec<OptionView>,
     strap_palettes: Vec<OptionView>,
     hardware_palettes: Vec<OptionView>,
     errors: Vec<String>,
@@ -210,6 +214,14 @@ async fn new_page(
                     selected: fields.copy_of == t.id.0.to_string(),
                 })
                 .collect(),
+            strap_widths: StrapWidth::ALL
+                .iter()
+                .map(|w| OptionView {
+                    value: w.key().into(),
+                    label: w.label(),
+                    selected: w.key() == fields.strap_width,
+                })
+                .collect(),
             strap_palettes: OptionView::list(names.iter().copied(), &fields.strap_palette),
             hardware_palettes: OptionView::list(names.iter().copied(), &fields.hardware_palette),
             fields,
@@ -240,6 +252,7 @@ pub async fn new_form(
         copy_of: from.unwrap_or_default(),
         strap_palette,
         hardware_palette,
+        strap_width: StrapWidth::W5_8.key().into(),
         width: BLANK_SIZE.0.to_string(),
         height: BLANK_SIZE.1.to_string(),
     };
@@ -257,6 +270,7 @@ pub async fn create(
         copy_of: form.text("copy_of"),
         strap_palette: form.text("strap_palette"),
         hardware_palette: form.text("hardware_palette"),
+        strap_width: form.text("strap_width"),
         width: form.text("width"),
         height: form.text("height"),
     };
@@ -324,7 +338,13 @@ async fn build_new(
             }
             Some(BLANK_SIZE)
         };
-        blank_size.map(|size| starter.build(&f.name, &f.strap_palette, &f.hardware_palette, size))
+        let width = StrapWidth::from_key(&f.strap_width);
+        if starter.uses_width() && width.is_none() {
+            errors.push("Choose a strap width.".into());
+        }
+        let width = width.unwrap_or(StrapWidth::W5_8);
+        blank_size
+            .map(|size| starter.build(&f.name, &f.strap_palette, &f.hardware_palette, size, width))
     } else {
         errors.push("Choose how to start.".into());
         None

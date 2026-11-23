@@ -244,6 +244,20 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   `r`). Editor: SHAPES has rounded_rect/clipped (use `x y w h r`), a Ring
   box per row (empty = filled). Checked: migration on a backup of the real
   db (34 pieces identical), shapes drawn in Firefox. 138 tests.
+- **M4e-2 done:** `src/components.rs` (pure): `StrapWidth` (6 widths,
+  key "5/8", `mm()`, label "5/8\" (16 mm)"), `Axis`, `StrapEnd`, `Half`,
+  `Component` {Strap{length,end,split,part,part_b}, ClassicBuckle,
+  QuickRelease, DRing, Keeper, Nameplate, TipOverlay, FiMount, Rivet,
+  HoleRow, Clip, Handle}, `Placed {label, at, component}` (at = distance
+  along the strap), `Build {width, axis, components}` with `draw()` →
+  (pieces, canvas w, h; `MARGIN` 12; edges rounded so neighbours meet),
+  `parts()` (Material Strap/Hardware), `template(name, strap_pal, hw_pal)`.
+  Ready builds: classic_collar, fi_classic_collar, fi_quick_release_collar,
+  leash_with_handle. `Starter` gained those 4 (`uses_width`), `build(...,
+  width)`; New page has a strap width select (`strap_width`, "Choose a
+  strap width."). demo: 7 examples (old 3 first, ids 1–3; new 4–7; tests'
+  `NEXT_ID = 8`). Template cards' drawings keep proportions. Components are
+  BAKED into pieces until M4e-3 stores builds. 147 tests.
 
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking

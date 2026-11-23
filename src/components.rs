@@ -1,0 +1,1024 @@
+//! Components (M4e-2): the building blocks of a leash or collar, sized from
+//! the strap's width. Pure: values in, pieces out.
+//!
+//! Makers think in parts of a product ("a collar strap, a buckle, a keeper,
+//! a Fi mount"), and biothane comes in a few standard widths. So instead of
+//! drawing every shape by hand, a template can be *built*: a [`Build`] is a
+//! strap width, a direction, and a list of components, each placed **at a
+//! distance along the strap**. Each component draws its own shapes from the
+//! width: change 5/8" to 1" and the buckle, keepers, rivets and Fi mount
+//! all redraw to fit. Positions along the strap (not x/y) mean components
+//! can only slide along it, which is the "snap onto the strap" the editor
+//! (M4f) will use when dragging.
+//!
+//! Units are millimetres for widths and sizes. Lengths are drawing lengths:
+//! a real 1.8 m leash would be a hair-thin line at its real width, so the
+//! drawing shortens it.
+//!
+//! Parts still only mean color: each component says which parts color it
+//! (a keeper colors "Keeper", a buckle colors "Hardware").
+
+use crate::models::{Fill, Hex, Piece, Shape, Side, Template, Zone};
+
+// ---------------------------------------------------------------------------
+// Widths, directions, choices
+// ---------------------------------------------------------------------------
+
+/// The standard biothane widths (as sold by makers in the Fi maker market).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StrapWidth {
+    W3_8,
+    W1_2,
+    W5_8,
+    W3_4,
+    W1,
+    W1_1_2,
+}
+
+impl StrapWidth {
+    pub const ALL: [StrapWidth; 6] = [
+        StrapWidth::W3_8,
+        StrapWidth::W1_2,
+        StrapWidth::W5_8,
+        StrapWidth::W3_4,
+        StrapWidth::W1,
+        StrapWidth::W1_1_2,
+    ];
+
+    /// Millimetres, rounded (template units are millimetres).
+    pub fn mm(self) -> u32 {
+        match self {
+            StrapWidth::W3_8 => 10,
+            StrapWidth::W1_2 => 13,
+            StrapWidth::W5_8 => 16,
+            StrapWidth::W3_4 => 19,
+            StrapWidth::W1 => 25,
+            StrapWidth::W1_1_2 => 38,
+        }
+    }
+
+    /// The value a form (and later the database) uses: "5/8".
+    pub fn key(self) -> &'static str {
+        match self {
+            StrapWidth::W3_8 => "3/8",
+            StrapWidth::W1_2 => "1/2",
+            StrapWidth::W5_8 => "5/8",
+            StrapWidth::W3_4 => "3/4",
+            StrapWidth::W1 => "1",
+            StrapWidth::W1_1_2 => "1-1/2",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<StrapWidth> {
+        StrapWidth::ALL.into_iter().find(|w| w.key() == key.trim())
+    }
+
+    /// What the maker reads: inches first (how biothane is sold), then mm.
+    pub fn label(self) -> String {
+        format!("{}\" ({} mm)", self.key(), self.mm())
+    }
+}
+
+/// Which way the strap runs on the canvas: a collar lies across, a leash
+/// hangs down. The strap starts at the left or the top.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Axis {
+    Horizontal,
+    Vertical,
+}
+
+/// How the end of a strap (its tail) is cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StrapEnd {
+    Square,
+    Rounded,
+    Pointed,
+}
+
+/// Which half of a quick-release buckle: the one at the start of the strap,
+/// or the one at its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Half {
+    Start,
+    End,
+}
+
+/// One building block. Strap-like parts (biothane) are named by a `String`;
+/// hardware takes a [`Fill`], so it can be a part (a finish the customer
+/// picks) or a fixed color (a black plastic buckle).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Component {
+    /// The strap itself, `length` long, starting here. `split` cuts it in
+    /// two at that distance (Strap A and Strap B, as on a Fi collar, where
+    /// the tracker joins them); `part_b` colors the second piece.
+    Strap {
+        length: u32,
+        end: StrapEnd,
+        split: Option<u32>,
+        part: String,
+        part_b: String,
+    },
+    /// A classic buckle: a frame and tongue just before the strap's start.
+    ClassicBuckle {
+        hardware: Fill,
+    },
+    /// One half of a side-release (quick-release) buckle.
+    QuickRelease {
+        half: Half,
+        paint: Fill,
+    },
+    /// A D-ring, with the two rivets that close the fold before it.
+    DRing {
+        hardware: Fill,
+    },
+    /// A loop around the strap: a strapkeeper, a keeper.
+    Keeper {
+        part: String,
+    },
+    /// A plate riveted on the strap (engraving text comes later).
+    Nameplate {
+        part: String,
+        hardware: Fill,
+    },
+    /// A two-tone overlay over the strap with a rounded end and two rivets,
+    /// `length` long.
+    TipOverlay {
+        length: u32,
+        part: String,
+        hardware: Fill,
+    },
+    /// A Fi tracker, centred here: the module (fixed black), its two
+    /// brackets, and a keeper on each side holding it (two rivets each).
+    FiMount {
+        keeper_a: String,
+        keeper_b: String,
+        hardware: Fill,
+    },
+    Rivet {
+        hardware: Fill,
+    },
+    /// Adjustment holes, `count` of them.
+    HoleRow {
+        count: u32,
+    },
+    /// A leash's snap clip, swivel and ring, just before the strap's start.
+    Clip {
+        hardware: Fill,
+    },
+    /// A leash handle: the strap folded into a loop, starting here.
+    Handle {
+        part: String,
+    },
+}
+
+/// A component in a build, with the maker's name for it ("Strapkeeper")
+/// and its place along the strap (from the strap's start).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    pub label: String,
+    pub at: u32,
+    pub component: Component,
+}
+
+impl Placed {
+    pub fn new(label: &str, at: u32, component: Component) -> Placed {
+        Placed {
+            label: label.to_string(),
+            at,
+            component,
+        }
+    }
+}
+
+/// What a part is made of, which decides the palette it offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Material {
+    Strap,
+    Hardware,
+}
+
+/// A template made of components: a width, a direction and the components,
+/// drawn in list order (later ones on top).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Build {
+    pub width: StrapWidth,
+    pub axis: Axis,
+    pub components: Vec<Placed>,
+}
+
+/// Space left around the drawing, in template units.
+pub const MARGIN: u32 = 12;
+
+/// The Fi tracker module's size (it doesn't change with the strap).
+const FI_LENGTH: f64 = 36.0;
+const FI_ACROSS: f64 = 28.0;
+/// The Fi module and its brackets: always dark.
+const FI_BLACK: &str = "#1c1c1e";
+const FI_BRACKET: &str = "#3a3a3e";
+/// Adjustment holes and the leash swivel.
+const HOLE: &str = "#2b2b2b";
+const SWIVEL: &str = "#6f747c";
+
+impl Build {
+    /// The pieces, placed `MARGIN` from the canvas edges, and the canvas size
+    /// that fits them: `(pieces, width, height)`.
+    pub fn draw(&self) -> (Vec<Piece>, u32, u32) {
+        let mut pen = Pen {
+            axis: self.axis,
+            w: f64::from(self.width.mm()),
+            out: Vec::new(),
+        };
+        for placed in &self.components {
+            pen.component(placed);
+        }
+        // Shift everything so the drawing starts MARGIN from the top-left.
+        let (mut left, mut top, mut right, mut bottom) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for raw in &pen.out {
+            let (l, t, r, b) = raw.bounds();
+            (left, top, right, bottom) = (left.min(l), top.min(t), right.max(r), bottom.max(b));
+        }
+        if pen.out.is_empty() {
+            return (Vec::new(), 2 * MARGIN, 2 * MARGIN);
+        }
+        let margin = f64::from(MARGIN);
+        let (dx, dy) = ((margin - left).round(), (margin - top).round());
+        let pieces = pen.out.iter().map(|raw| raw.to_piece(dx, dy)).collect();
+        let width = (right + dx + margin).ceil() as u32;
+        let height = (bottom + dy + margin).ceil() as u32;
+        (pieces, width, height)
+    }
+
+    /// The parts the components color, in order of first use, with what
+    /// they're made of. Fixed colors aren't parts.
+    pub fn parts(&self) -> Vec<(String, Material)> {
+        let mut parts: Vec<(String, Material)> = Vec::new();
+        let mut add = |name: &str, material| {
+            if !parts.iter().any(|(n, _)| crate::models::same_name(n, name)) {
+                parts.push((name.to_string(), material));
+            }
+        };
+        let metal = |fill: &Fill, add: &mut dyn FnMut(&str, Material)| {
+            if let Fill::Zone(name) = fill {
+                add(name, Material::Hardware);
+            }
+        };
+        for placed in &self.components {
+            match &placed.component {
+                Component::Strap {
+                    split,
+                    part,
+                    part_b,
+                    ..
+                } => {
+                    add(part, Material::Strap);
+                    if split.is_some() {
+                        add(part_b, Material::Strap);
+                    }
+                }
+                Component::ClassicBuckle { hardware }
+                | Component::DRing { hardware }
+                | Component::Rivet { hardware }
+                | Component::Clip { hardware } => metal(hardware, &mut add),
+                Component::QuickRelease { paint, .. } => metal(paint, &mut add),
+                Component::Keeper { part } | Component::Handle { part } => {
+                    add(part, Material::Strap)
+                }
+                Component::Nameplate { part, hardware }
+                | Component::TipOverlay { part, hardware, .. } => {
+                    add(part, Material::Strap);
+                    metal(hardware, &mut add);
+                }
+                Component::FiMount {
+                    keeper_a,
+                    keeper_b,
+                    hardware,
+                } => {
+                    add(keeper_a, Material::Strap);
+                    add(keeper_b, Material::Strap);
+                    metal(hardware, &mut add);
+                }
+                Component::HoleRow { .. } => {}
+            }
+        }
+        parts
+    }
+
+    /// A template drawn from this build: strap parts offer `strap_palette`,
+    /// hardware parts `hardware_palette`.
+    pub fn template(&self, name: &str, strap_palette: &str, hardware_palette: &str) -> Template {
+        let (pieces, width, height) = self.draw();
+        let zones = self
+            .parts()
+            .into_iter()
+            .map(|(part, material)| {
+                let palette = match material {
+                    Material::Strap => strap_palette,
+                    Material::Hardware => hardware_palette,
+                };
+                Zone::new(&part, palette)
+            })
+            .collect();
+        Template {
+            name: name.trim().to_string(),
+            width,
+            height,
+            zones,
+            pieces,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Drawing in strap coordinates
+// ---------------------------------------------------------------------------
+//
+// Components are drawn in "strap coordinates": `a` is the distance along
+// the strap from its start, and sizes across are centred on the strap's
+// middle line. `Pen` turns those into x/y for the build's direction, in
+// fractional units; `Build::draw` shifts and rounds them at the end.
+
+#[derive(Debug, Clone, Copy)]
+enum Raw {
+    Rect(f64, f64, f64, f64),
+    RoundedEnd(f64, f64, f64, f64, Side),
+    Triangle(f64, f64, f64, f64, Side),
+    Circle(f64, f64, f64),
+    RoundedRect(f64, f64, f64, f64, f64),
+    Clipped(f64, f64, f64, f64, f64),
+}
+
+struct RawPiece {
+    label: String,
+    shape: Raw,
+    fill: Fill,
+    ring: Option<f64>,
+}
+
+impl RawPiece {
+    /// (left, top, right, bottom), including half a ring's line outside.
+    fn bounds(&self) -> (f64, f64, f64, f64) {
+        let (l, t, r, b) = match self.shape {
+            Raw::Rect(x, y, w, h)
+            | Raw::RoundedEnd(x, y, w, h, _)
+            | Raw::Triangle(x, y, w, h, _)
+            | Raw::RoundedRect(x, y, w, h, _)
+            | Raw::Clipped(x, y, w, h, _) => (x, y, x + w, y + h),
+            Raw::Circle(cx, cy, r) => (cx - r, cy - r, cx + r, cy + r),
+        };
+        let extra = self.ring.map_or(0.0, |t| t / 2.0);
+        (l - extra, t - extra, r + extra, b + extra)
+    }
+
+    fn to_piece(&self, dx: f64, dy: f64) -> Piece {
+        // Round the edges, not position and size separately: then two pieces
+        // that meet (a strap and its point, Strap A and Strap B) still meet
+        // exactly after rounding. Sizes are at least 1 (a size of 0 would be
+        // a problem on the maker's list).
+        let edge = |v: f64, d: f64| (v + d).round().max(0.0) as u32;
+        let span = |from: f64, len: f64, d: f64| {
+            let start = edge(from, d);
+            (start, edge(from + len, d).saturating_sub(start).max(1))
+        };
+        let boxed = |x: f64, y: f64, w: f64, h: f64| {
+            let (x, w) = span(x, w, dx);
+            let (y, h) = span(y, h, dy);
+            (x, y, w, h)
+        };
+        let shape = match self.shape {
+            Raw::Rect(x, y, w, h) => {
+                let (x, y, w, h) = boxed(x, y, w, h);
+                Shape::Rect { x, y, w, h }
+            }
+            Raw::RoundedEnd(x, y, w, h, end) => {
+                let (x, y, w, h) = boxed(x, y, w, h);
+                Shape::RoundedEnd { x, y, w, h, end }
+            }
+            Raw::Triangle(x, y, w, h, points) => {
+                let (x, y, w, h) = boxed(x, y, w, h);
+                Shape::Triangle { x, y, w, h, points }
+            }
+            Raw::Circle(cx, cy, r) => Shape::Circle {
+                cx: edge(cx, dx),
+                cy: edge(cy, dy),
+                r: r.round().max(1.0) as u32,
+            },
+            Raw::RoundedRect(x, y, w, h, r) => {
+                let (x, y, w, h) = boxed(x, y, w, h);
+                Shape::RoundedRect {
+                    x,
+                    y,
+                    w,
+                    h,
+                    r: r.round() as u32,
+                }
+            }
+            Raw::Clipped(x, y, w, h, cut) => {
+                let (x, y, w, h) = boxed(x, y, w, h);
+                Shape::Clipped {
+                    x,
+                    y,
+                    w,
+                    h,
+                    cut: cut.round() as u32,
+                }
+            }
+        };
+        Piece {
+            label: self.label.clone(),
+            shape,
+            fill: self.fill.clone(),
+            ring: self.ring.map(|t| t.round().max(1.0) as u32),
+        }
+    }
+}
+
+/// A box along the strap: from `a`, `len` long, `across` wide (centred).
+#[derive(Clone, Copy)]
+struct Span {
+    a: f64,
+    len: f64,
+    across: f64,
+}
+
+fn span(a: f64, len: f64, across: f64) -> Span {
+    Span { a, len, across }
+}
+
+struct Pen {
+    axis: Axis,
+    /// The strap width in units.
+    w: f64,
+    out: Vec<RawPiece>,
+}
+
+impl Pen {
+    /// x, y, width, height of a span.
+    fn boxed(&self, s: Span) -> (f64, f64, f64, f64) {
+        match self.axis {
+            Axis::Horizontal => (s.a, -s.across / 2.0, s.len, s.across),
+            Axis::Vertical => (-s.across / 2.0, s.a, s.across, s.len),
+        }
+    }
+
+    /// The side the strap runs toward (its tail), or back toward its start.
+    fn side(&self, forward: bool) -> Side {
+        match (self.axis, forward) {
+            (Axis::Horizontal, true) => Side::Right,
+            (Axis::Horizontal, false) => Side::Left,
+            (Axis::Vertical, true) => Side::Bottom,
+            (Axis::Vertical, false) => Side::Top,
+        }
+    }
+
+    fn push(&mut self, label: String, shape: Raw, fill: &Fill, ring: Option<f64>) {
+        self.out.push(RawPiece {
+            label,
+            shape,
+            fill: fill.clone(),
+            ring,
+        });
+    }
+
+    fn rect(&mut self, label: String, s: Span, fill: &Fill) {
+        let (x, y, w, h) = self.boxed(s);
+        self.push(label, Raw::Rect(x, y, w, h), fill, None);
+    }
+
+    fn rounded_end(
+        &mut self,
+        label: String,
+        s: Span,
+        forward: bool,
+        fill: &Fill,
+        ring: Option<f64>,
+    ) {
+        let (x, y, w, h) = self.boxed(s);
+        let end = self.side(forward);
+        self.push(label, Raw::RoundedEnd(x, y, w, h, end), fill, ring);
+    }
+
+    fn triangle(&mut self, label: String, s: Span, fill: &Fill) {
+        let (x, y, w, h) = self.boxed(s);
+        let points = self.side(true);
+        self.push(label, Raw::Triangle(x, y, w, h, points), fill, None);
+    }
+
+    fn rounded_rect(&mut self, label: String, s: Span, r: f64, fill: &Fill, ring: Option<f64>) {
+        let (x, y, w, h) = self.boxed(s);
+        self.push(label, Raw::RoundedRect(x, y, w, h, r), fill, ring);
+    }
+
+    fn clipped(&mut self, label: String, s: Span, cut: f64, fill: &Fill) {
+        let (x, y, w, h) = self.boxed(s);
+        self.push(label, Raw::Clipped(x, y, w, h, cut), fill, None);
+    }
+
+    /// A circle centred on the strap's middle line at `a`.
+    fn circle(&mut self, label: String, a: f64, r: f64, fill: &Fill, ring: Option<f64>) {
+        let (cx, cy) = match self.axis {
+            Axis::Horizontal => (a, 0.0),
+            Axis::Vertical => (0.0, a),
+        };
+        self.push(label, Raw::Circle(cx, cy, r), fill, ring);
+    }
+
+    /// The thickness of metal rings (D-rings, buckle frames).
+    fn wire(&self) -> f64 {
+        (self.w * 0.14).max(1.5)
+    }
+
+    fn rivet_r(&self) -> f64 {
+        (self.w * 0.17).max(1.5)
+    }
+
+    fn component(&mut self, placed: &Placed) {
+        let w = self.w;
+        let a = f64::from(placed.at);
+        let name = |sub: &str| {
+            if sub.is_empty() {
+                placed.label.clone()
+            } else {
+                format!("{} · {sub}", placed.label)
+            }
+        };
+        let part = |name: &str| Fill::Zone(name.to_string());
+        let fixed = |hex: &str| Fill::Fixed(Hex::parse(hex).expect("component colors are valid"));
+
+        match &placed.component {
+            Component::Strap {
+                length,
+                end,
+                split,
+                part: part_a,
+                part_b,
+            } => {
+                let length = f64::from(*length);
+                // The last piece carries the end's shape (and B's color).
+                let (first, last_start, last_fill, last_name) = match split {
+                    Some(at) => {
+                        let at = f64::from(*at).min(length);
+                        (Some(at), at, part(part_b), name("B"))
+                    }
+                    None => (None, 0.0, part(part_a), name("")),
+                };
+                if let Some(len) = first {
+                    self.rect(name("A"), span(a, len, w), &part(part_a));
+                }
+                let last = span(a + last_start, length - last_start, w);
+                match end {
+                    StrapEnd::Square => self.rect(last_name, last, &last_fill),
+                    StrapEnd::Rounded => self.rounded_end(last_name, last, true, &last_fill, None),
+                    StrapEnd::Pointed => {
+                        let point = (w * 0.9).min(last.len);
+                        let body = span(last.a, last.len - point, w);
+                        self.rect(last_name.clone(), body, &last_fill);
+                        let tip = span(last.a + body.len, point, w);
+                        self.triangle(format!("{last_name} · point"), tip, &last_fill);
+                    }
+                }
+            }
+            Component::ClassicBuckle { hardware } => {
+                // The frame sits just before the strap's start; the tongue
+                // lies across it on the middle line.
+                let frame = span(a - w, w, w * 1.5);
+                self.rounded_rect(name("frame"), frame, w * 0.3, hardware, Some(self.wire()));
+                let tongue = span(a - w, w * 0.75, self.wire());
+                self.rect(name("tongue"), tongue, hardware);
+            }
+            Component::QuickRelease { half, paint } => match half {
+                Half::Start => {
+                    let body = span(a - w * 1.7, w * 1.7, w * 1.45);
+                    self.rounded_rect(name(""), body, w * 0.35, paint, None);
+                }
+                Half::End => {
+                    let body = span(a, w * 1.7, w * 1.45);
+                    self.clipped(name(""), body, w * 0.45, paint);
+                }
+            },
+            Component::DRing { hardware } => {
+                let r = self.rivet_r();
+                self.circle(name("rivet 1"), a - w * 1.6, r, hardware, None);
+                self.circle(name("rivet 2"), a - w * 0.7, r, hardware, None);
+                // A "D": straight bar at the fold, round side toward the tail.
+                let ring = span(a, w * 0.9, w * 1.7);
+                self.rounded_end(name(""), ring, true, hardware, Some(self.wire()));
+            }
+            Component::Keeper { part: keeper } => {
+                let loop_ = span(a, w * 0.75, w * 1.3);
+                self.rounded_rect(name(""), loop_, w * 0.2, &part(keeper), None);
+            }
+            Component::Nameplate {
+                part: plate,
+                hardware,
+            } => {
+                self.clipped(name(""), span(a, w * 3.0, w * 0.78), w * 0.14, &part(plate));
+                let r = (w * 0.12).max(1.0);
+                self.circle(name("rivet 1"), a + w * 0.35, r, hardware, None);
+                self.circle(name("rivet 2"), a + w * 2.65, r, hardware, None);
+            }
+            Component::TipOverlay {
+                length,
+                part: tip,
+                hardware,
+            } => {
+                let length = f64::from(*length);
+                self.rounded_end(name(""), span(a, length, w), true, &part(tip), None);
+                let r = self.rivet_r();
+                self.circle(name("rivet 1"), a + length * 0.45, r, hardware, None);
+                self.circle(name("rivet 2"), a + length * 0.7, r, hardware, None);
+            }
+            Component::FiMount {
+                keeper_a,
+                keeper_b,
+                hardware,
+            } => {
+                let half = FI_LENGTH / 2.0;
+                let keeper_len = w * 2.3 + 6.0;
+                let r = self.rivet_r();
+                // Each keeper reaches under its bracket, on either side.
+                let a_start = a - half - keeper_len + 3.0;
+                let keeper = |start| span(start, keeper_len, w + 3.0);
+                self.clipped(name("keeper A"), keeper(a_start), w * 0.28, &part(keeper_a));
+                self.circle(
+                    name("keeper A rivet 1"),
+                    a_start + w * 0.55,
+                    r,
+                    hardware,
+                    None,
+                );
+                self.circle(
+                    name("keeper A rivet 2"),
+                    a_start + w * 1.3,
+                    r,
+                    hardware,
+                    None,
+                );
+                let b_start = a + half - 3.0;
+                let b_end = b_start + keeper_len;
+                self.clipped(name("keeper B"), keeper(b_start), w * 0.28, &part(keeper_b));
+                self.circle(name("keeper B rivet 1"), b_end - w * 1.3, r, hardware, None);
+                self.circle(
+                    name("keeper B rivet 2"),
+                    b_end - w * 0.55,
+                    r,
+                    hardware,
+                    None,
+                );
+                let module = span(a - half, FI_LENGTH, FI_ACROSS);
+                self.rounded_rect(name("tracker"), module, 4.0, &fixed(FI_BLACK), None);
+                for (sub, start) in [("bracket A", a - half - 5.0), ("bracket B", a + half - 1.0)] {
+                    let bracket = span(start, 6.0, FI_ACROSS + 6.0);
+                    self.rounded_rect(name(sub), bracket, 2.0, &fixed(FI_BRACKET), Some(2.0));
+                }
+            }
+            Component::Rivet { hardware } => {
+                self.circle(name(""), a, self.rivet_r(), hardware, None);
+            }
+            Component::HoleRow { count } => {
+                let r = (w * 0.13).max(1.0);
+                for i in 0..*count {
+                    let label = name(&format!("hole {}", i + 1));
+                    self.circle(label, a + f64::from(i) * w * 1.25, r, &fixed(HOLE), None);
+                }
+            }
+            Component::Clip { hardware } => {
+                // From the strap outward: a ring, the swivel, the clip.
+                let ring_r = w * 0.55;
+                self.circle(
+                    name("ring"),
+                    a - ring_r,
+                    ring_r,
+                    hardware,
+                    Some(self.wire()),
+                );
+                let swivel = span(a - w * 1.1 - w * 0.6, w * 0.6, w * 0.45);
+                self.rect(name("swivel"), swivel, &fixed(SWIVEL));
+                let body = span(swivel.a - w * 3.9, w * 3.9, w * 1.1);
+                self.rounded_end(name(""), body, false, hardware, None);
+            }
+            Component::Handle { part: strap } => {
+                // The strap folded into a loop: a ring as thick as the strap.
+                let loop_ = span(a, w * 7.0, w * 2.6);
+                self.rounded_rect(name(""), loop_, w * 1.3, &part(strap), Some(w));
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Ready-made builds: the component examples and starters
+// ---------------------------------------------------------------------------
+
+fn hw() -> Fill {
+    Fill::Zone("Hardware".into())
+}
+
+fn strap(length: u32, end: StrapEnd, split: Option<u32>) -> Component {
+    Component::Strap {
+        length,
+        end,
+        split,
+        part: if split.is_some() { "Strap A" } else { "Strap" }.into(),
+        part_b: "Strap B".into(),
+    }
+}
+
+/// A classic buckle collar: one strap, buckle, keeper, D-ring, holes.
+pub fn classic_collar(width: StrapWidth) -> Build {
+    Build {
+        width,
+        axis: Axis::Horizontal,
+        components: vec![
+            Placed::new("Strap", 0, strap(360, StrapEnd::Pointed, None)),
+            Placed::new("Buckle", 0, Component::ClassicBuckle { hardware: hw() }),
+            Placed::new(
+                "Keeper",
+                22,
+                Component::Keeper {
+                    part: "Keeper".into(),
+                },
+            ),
+            Placed::new("D-ring", 75, Component::DRing { hardware: hw() }),
+            Placed::new("Holes", 250, Component::HoleRow { count: 5 }),
+        ],
+    }
+}
+
+/// A Fi-compatible classic collar: Strap A (buckle, strapkeeper, D-ring,
+/// nameplate) and Strap B (tail with holes), joined through the Fi tracker.
+pub fn fi_classic_collar(width: StrapWidth) -> Build {
+    let fi_at = 230;
+    Build {
+        width,
+        axis: Axis::Horizontal,
+        components: vec![
+            Placed::new("Strap", 0, strap(440, StrapEnd::Rounded, Some(fi_at))),
+            Placed::new("Buckle", 0, Component::ClassicBuckle { hardware: hw() }),
+            Placed::new(
+                "Strapkeeper",
+                28,
+                Component::Keeper {
+                    part: "Strapkeeper".into(),
+                },
+            ),
+            Placed::new("D-ring", 80, Component::DRing { hardware: hw() }),
+            Placed::new(
+                "Nameplate",
+                102,
+                Component::Nameplate {
+                    part: "Nameplate".into(),
+                    hardware: hw(),
+                },
+            ),
+            Placed::new(
+                "Fi mount",
+                fi_at,
+                Component::FiMount {
+                    keeper_a: "Fi keeper A".into(),
+                    keeper_b: "Fi keeper B".into(),
+                    hardware: hw(),
+                },
+            ),
+            Placed::new("Holes", 330, Component::HoleRow { count: 5 }),
+        ],
+    }
+}
+
+/// A Fi-compatible quick-release collar: buckle halves at both ends, no holes.
+pub fn fi_quick_release_collar(width: StrapWidth) -> Build {
+    let (length, fi_at) = (400, 220);
+    Build {
+        width,
+        axis: Axis::Horizontal,
+        components: vec![
+            Placed::new("Strap", 0, strap(length, StrapEnd::Square, Some(fi_at))),
+            Placed::new(
+                "Buckle start",
+                0,
+                Component::QuickRelease {
+                    half: Half::Start,
+                    paint: hw(),
+                },
+            ),
+            Placed::new("D-ring", 80, Component::DRing { hardware: hw() }),
+            Placed::new(
+                "Fi mount",
+                fi_at,
+                Component::FiMount {
+                    keeper_a: "Fi keeper A".into(),
+                    keeper_b: "Fi keeper B".into(),
+                    hardware: hw(),
+                },
+            ),
+            Placed::new(
+                "Tail rivet 1",
+                length - 55,
+                Component::Rivet { hardware: hw() },
+            ),
+            Placed::new(
+                "Tail rivet 2",
+                length - 35,
+                Component::Rivet { hardware: hw() },
+            ),
+            Placed::new(
+                "Buckle end",
+                length,
+                Component::QuickRelease {
+                    half: Half::End,
+                    paint: hw(),
+                },
+            ),
+        ],
+    }
+}
+
+/// A leash hanging down: clip at the top, strap, handle loop at the bottom.
+pub fn leash_with_handle(width: StrapWidth) -> Build {
+    let length = 420;
+    Build {
+        width,
+        axis: Axis::Vertical,
+        components: vec![
+            Placed::new("Strap", 0, strap(length, StrapEnd::Square, None)),
+            Placed::new("Clip", 0, Component::Clip { hardware: hw() }),
+            Placed::new("Clip rivet 1", 14, Component::Rivet { hardware: hw() }),
+            Placed::new("Clip rivet 2", 30, Component::Rivet { hardware: hw() }),
+            Placed::new(
+                "Handle",
+                length,
+                Component::Handle {
+                    part: "Strap".into(),
+                },
+            ),
+        ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::demo;
+    use crate::models::{Palette, TemplateProblem};
+
+    fn palettes() -> Vec<Palette> {
+        demo::palettes()
+    }
+
+    fn all_builds(width: StrapWidth) -> Vec<(&'static str, Build)> {
+        vec![
+            ("classic", classic_collar(width)),
+            ("fi classic", fi_classic_collar(width)),
+            ("fi quick release", fi_quick_release_collar(width)),
+            ("leash", leash_with_handle(width)),
+        ]
+    }
+
+    #[test]
+    fn widths_round_trip_and_read_in_inches() {
+        for width in StrapWidth::ALL {
+            assert_eq!(StrapWidth::from_key(width.key()), Some(width));
+        }
+        assert_eq!(StrapWidth::W5_8.label(), "5/8\" (16 mm)");
+        assert_eq!(StrapWidth::from_key("7/8"), None);
+        // Widest last: the list is in order.
+        assert!(StrapWidth::ALL.windows(2).all(|p| p[0].mm() < p[1].mm()));
+    }
+
+    #[test]
+    fn every_example_at_every_width_is_ready_for_customers() {
+        for width in StrapWidth::ALL {
+            for (what, build) in all_builds(width) {
+                let t = build.template("Test", demo::BIOTHANE, demo::HARDWARE);
+                assert_eq!(t.problems(&palettes()), vec![], "{what} at {}", width.key());
+            }
+        }
+    }
+
+    #[test]
+    fn a_wider_strap_makes_every_part_bigger() {
+        let size = |width: StrapWidth, label: &str| {
+            let (pieces, ..) = classic_collar(width).draw();
+            let piece = pieces.iter().find(|p| p.label == label).unwrap();
+            let (l, t, r, b) = piece.shape.bounds();
+            (r - l, b - t)
+        };
+        for label in ["Strap", "Keeper", "D-ring", "Buckle · frame"] {
+            let (narrow, wide) = (size(StrapWidth::W3_8, label), size(StrapWidth::W1, label));
+            assert!(
+                wide.1 > narrow.1,
+                "{label} grows across: {narrow:?} → {wide:?}"
+            );
+        }
+        // The strap itself is exactly the width, across.
+        assert_eq!(size(StrapWidth::W3_4, "Strap").1, 19);
+        // Its length (body plus point) is a drawing length: it doesn't change.
+        let total = |width| size(width, "Strap").0 + size(width, "Strap · point").0;
+        assert_eq!(total(StrapWidth::W3_8), total(StrapWidth::W1));
+    }
+
+    #[test]
+    fn the_fi_collar_has_the_parts_a_maker_offers() {
+        let parts: Vec<String> = fi_classic_collar(StrapWidth::W3_4)
+            .parts()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(
+            parts,
+            [
+                "Strap A",
+                "Strap B",
+                "Hardware",
+                "Strapkeeper",
+                "Nameplate",
+                "Fi keeper A",
+                "Fi keeper B"
+            ]
+        );
+        let t = fi_classic_collar(StrapWidth::W3_4).template("Fi", "Biothane", "Hardware finish");
+        let palette = |zone: &str| t.zone(zone).unwrap().palette.clone();
+        assert_eq!(palette("Strap B"), "Biothane");
+        assert_eq!(palette("Hardware"), "Hardware finish");
+        // The tracker itself is a fixed color, not a customer choice.
+        let tracker = t
+            .pieces
+            .iter()
+            .find(|p| p.label == "Fi mount · tracker")
+            .unwrap();
+        assert!(matches!(tracker.fill, Fill::Fixed(_)));
+    }
+
+    #[test]
+    fn a_split_strap_is_two_pieces_meeting_at_the_split() {
+        let (pieces, ..) = fi_quick_release_collar(StrapWidth::W1).draw();
+        let a = pieces.iter().find(|p| p.label == "Strap · A").unwrap();
+        let b = pieces.iter().find(|p| p.label == "Strap · B").unwrap();
+        assert_eq!(a.fill, Fill::Zone("Strap A".into()));
+        assert_eq!(b.fill, Fill::Zone("Strap B".into()));
+        let (_, _, a_right, _) = a.shape.bounds();
+        let (b_left, ..) = b.shape.bounds();
+        assert_eq!(a_right, b_left);
+    }
+
+    #[test]
+    fn components_sit_where_they_are_placed_along_the_strap() {
+        // Moving a keeper 40 along the strap moves only the keeper, by 40.
+        let mut build = classic_collar(StrapWidth::W5_8);
+        let before = build.draw().0;
+        build.components[2].at += 40;
+        let after = build.draw().0;
+        for (old, new) in before.iter().zip(&after) {
+            let (ol, ot, ..) = old.shape.bounds();
+            let (nl, nt, ..) = new.shape.bounds();
+            if old.label == "Keeper" {
+                assert_eq!((nl, nt), (ol + 40, ot));
+            } else {
+                assert_eq!(old, new, "{} didn't move", old.label);
+            }
+        }
+    }
+
+    #[test]
+    fn a_leash_runs_down_the_canvas() {
+        let t =
+            leash_with_handle(StrapWidth::W5_8).template("Leash", "Biothane", "Hardware finish");
+        assert!(t.height > t.width * 3, "{}×{}", t.width, t.height);
+        let clip = t.pieces.iter().find(|p| p.label == "Clip").unwrap();
+        let handle = t.pieces.iter().find(|p| p.label == "Handle").unwrap();
+        assert!(
+            clip.shape.bounds().1 < handle.shape.bounds().1,
+            "clip above handle"
+        );
+        assert_eq!(
+            handle.ring,
+            Some(16),
+            "the handle loop is the strap, folded"
+        );
+    }
+
+    #[test]
+    fn everything_fits_inside_the_canvas_with_a_margin() {
+        for width in StrapWidth::ALL {
+            for (what, build) in all_builds(width) {
+                let (pieces, cw, ch) = build.draw();
+                let (mut left, mut top) = (u32::MAX, u32::MAX);
+                for p in &pieces {
+                    let (l, t, r, b) = p.shape.bounds();
+                    (left, top) = (left.min(l), top.min(t));
+                    assert!(r <= cw && b <= ch, "{what}: {} fits", p.label);
+                }
+                assert!(
+                    left >= MARGIN - 3 && top >= MARGIN - 3,
+                    "{what}: margin {left},{top}"
+                );
+                // TemplateProblem::OutsideCanvas would also say so.
+                let t = build.template("T", "Biothane", "Hardware finish");
+                assert!(
+                    !t.problems(&palettes())
+                        .iter()
+                        .any(|p| matches!(p, TemplateProblem::OutsideCanvas(_)))
+                );
+            }
+        }
+    }
+}

@@ -33,7 +33,7 @@ design file. Here instead:
   photos), and where that broke down.
 
 **Built with** Rust · Axum · SQLite (sqlx, migrations) · Askama
-server-rendered templates · Pico CSS · the `image` crate. 135 tests. Design decisions and
+server-rendered templates · Pico CSS · the `image` crate. 147 tests. Design decisions and
 trade-offs: **[docs/DESIGN.md](docs/DESIGN.md)**.
 
 ## Quick start
@@ -131,6 +131,10 @@ and shapes in one transaction, so a template is never half saved.
   - [x] **M4b**: the pieces table: every shape in one form, add/remove/reorder rows, save as a draft with its problems listed, Preview button
   - [x] **M4c**: live preview while typing (a small script; the drawing and checks still come from Rust), click a shape to find its row
   - [x] **M4d**: drag and drop in the drawing (move, resize handle, arrow-key nudge), Delete, undo, duplicate (⌘C/⌘V or ⧉), a bigger drawing
+  - [x] **M4e-1**: more shapes: rounded rectangle, clipped corners, and rings (D-rings, buckle frames)
+  - [x] **M4e-2**: components sized from standard biothane widths (3/8"–1.5"): strap (whole or split A/B), classic and quick-release buckles, D-ring, keeper, nameplate, tip overlay, Fi mount, rivets, holes, leash clip and handle; new starters and examples incl. Fi-compatible collars
+  - [ ] **M4e-3**: templates keep their components (change the width, everything redraws)
+  - [ ] **M4f**: component tray: drag a component onto the strap, move it as one piece, Ungroup
 - [ ] **M5**: Customer view: tap a color, tap a part; summary to copy into an order
 - [ ] **M6**: Compare designs side by side; share a design by link
 - [ ] **M7**: Hardware photos (clips, buckles) as pieces; texture photos on swatches
@@ -158,6 +162,7 @@ src/
   photo_colors.rs  a photo's main colors in CIE Lab (copied from Munchiko)
   demo.rs     example palettes, and the example templates (made by starters.rs)
   starters.rs ways to start a template: blank, leash or collar shapes + tests
+  components.rs components sized from a strap width (buckle, Fi mount…) + tests
   editing.rs  changing a template's parts and shapes from the editor's forms + tests
   main.rs     opens visualizer.db and starts the web server
   web/        the Axum web app

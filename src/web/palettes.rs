@@ -456,7 +456,10 @@ mod tests {
             })
             .collect();
         // Every example template has hardware; names compare ignoring case.
-        assert_eq!(used_by("hardware FINISH", &templates).len(), 3);
+        assert_eq!(
+            used_by("hardware FINISH", &templates).len(),
+            templates.len()
+        );
         assert_eq!(used_by("Leather", &templates), Vec::<String>::new());
     }
 }

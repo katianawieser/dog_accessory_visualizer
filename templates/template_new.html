@@ -24,6 +24,16 @@
   </fieldset>
 
   <details open>
+    <summary>For a starter built from components: the strap width</summary>
+    <label>Strap width
+      <select name="strap_width">
+        {% for o in strap_widths %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
+      </select>
+    </label>
+    <small>Every part (buckle, keepers, rivets, the Fi mount) is sized to fit it.</small>
+  </details>
+
+  <details open>
     <summary>For a starter shape: which palettes its parts offer</summary>
     <div class="grid">
       <label>Strap parts (strap, tip, keeper)
