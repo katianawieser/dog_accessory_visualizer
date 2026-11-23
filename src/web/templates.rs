@@ -34,7 +34,7 @@ use super::{AppError, AppState, render};
 use crate::db::DbError;
 use crate::editing::{
     FIXED, FIXED_USES, PartRow, PieceRow, SHAPES, SIDES, add_row, apply_parts, apply_pieces,
-    move_row, part_fill, pieces_using, row_of_each_piece,
+    duplicate_row, move_row, part_fill, pieces_using, row_of_each_piece,
 };
 use crate::models::{Design, Palette, Template as Product, TemplateId, same_name};
 use crate::render;
@@ -697,8 +697,9 @@ pub async fn parts(
 
 /// `POST /templates/{id}/shapes`: the whole shapes table. Only the Save
 /// buttons (`action=save`, also what Enter presses) save. Preview
-/// (`action=preview`), "Add a shape" (`action=add`) and the arrows
-/// (`move=up:3`) show the page drawn from the unsaved rows instead.
+/// (`action=preview`), "Add a shape" (`action=add`), a row's duplicate
+/// button (`duplicate=3`) and the arrows (`move=up:3`) show the page drawn
+/// from the unsaved rows instead.
 pub async fn shapes(
     State(state): State<AppState>,
     Path(id): Path<i64>,
@@ -709,6 +710,9 @@ pub async fn shapes(
     let form = FormData::new(pairs);
     let mut rows = form.piece_rows();
     move_row(&mut rows, &form.text("move"));
+    if let Ok(index) = form.text("duplicate").parse::<usize>() {
+        duplicate_row(&mut rows, index);
+    }
     let action = form.text("action");
     if action == "add" {
         add_row(&template, &mut rows);

@@ -8,6 +8,13 @@
 <div class="editor">
   {# On wide screens the drawing stays in view while the forms scroll. #}
   <section class="editor-preview" id="preview">
+    {# Shown by editor.js, which makes them work. #}
+    <div class="drawing-tools">
+      <button type="button" class="small secondary outline size-toggle" hidden>Bigger drawing</button>
+    </div>
+    <p class="drag-hint" hidden><small>Drag a shape to move it, or its corner
+      square to resize it. Arrow keys nudge (Shift: by 10), Delete removes,
+      ⌘/Ctrl+Z undoes, ⌘/Ctrl+C then V duplicates.</small></p>
     {% let unsaved = live.unsaved %}
     {% let errors = live.errors %}
     {% let drawing = live.drawing %}
@@ -106,6 +113,7 @@
               <div class="piece-actions">
                 {% if p.can_up %}<button type="submit" name="move" value="up:{{ i }}" formaction="/templates/{{ id }}/shapes#piece-{{ i - 1 }}" class="small secondary outline" aria-label="Move {{ p.row.label }} up" title="Move up (drawn earlier, underneath)">↑</button>{% endif %}
                 {% if p.can_down %}<button type="submit" name="move" value="down:{{ i }}" formaction="/templates/{{ id }}/shapes#piece-{{ i + 1 }}" class="small secondary outline" aria-label="Move {{ p.row.label }} down" title="Move down (drawn later, on top)">↓</button>{% endif %}
+                <button type="submit" name="duplicate" value="{{ i }}" formaction="/templates/{{ id }}/shapes#piece-{{ i + 1 }}" class="small secondary outline" aria-label="Duplicate {{ p.row.label }}" title="Duplicate (Cmd/Ctrl+C, then V)">⧉</button>
                 <label class="remove"><input type="checkbox" name="piece_remove_{{ i }}"{% if p.row.remove %} checked{% endif %}> Remove</label>
               </div>
             </div>

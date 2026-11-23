@@ -33,7 +33,7 @@ design file. Here instead:
   photos), and where that broke down.
 
 **Built with** Rust · Axum · SQLite (sqlx, migrations) · Askama
-server-rendered templates · Pico CSS · the `image` crate. 133 tests. Design decisions and
+server-rendered templates · Pico CSS · the `image` crate. 135 tests. Design decisions and
 trade-offs: **[docs/DESIGN.md](docs/DESIGN.md)**.
 
 ## Quick start
@@ -66,8 +66,10 @@ over, stop the app and delete `visualizer.db*` and `photos/`.
   row (a square in the middle of the canvas), tick
   Remove, or move rows with ↑/↓. The drawing **follows as you type**
   (without JavaScript, a Preview button does the same); click a shape in
-  the drawing to jump to its row, and the row you're editing outlines its
-  shape. Nothing is saved until **Save shapes** (or Enter); while there are
+  the drawing to select it: **drag it to move it, or drag its corner
+  square to resize it**; arrow keys nudge it (Shift: by 10), Delete
+  removes it, ⌘/Ctrl+Z undoes, ⌘/Ctrl+C then V (or a row's ⧉) duplicates
+  it. **Bigger drawing** helps with small parts like rivets. Nothing is saved until **Save shapes** (or Enter); while there are
   unsaved changes, a Save button sits next to the drawing, and leaving the
   page asks first. Templates with
   problems still save, as drafts. On wide screens the drawing stays in
@@ -128,13 +130,13 @@ and shapes in one transaction, so a template is never half saved.
   - [x] **M4a**: template pages: list (drafts marked), new (blank, leash or collar starter, or a copy of another), rename, canvas size, parts and their palettes, delete
   - [x] **M4b**: the pieces table: every shape in one form, add/remove/reorder rows, save as a draft with its problems listed, Preview button
   - [x] **M4c**: live preview while typing (a small script; the drawing and checks still come from Rust), click a shape to find its row
+  - [x] **M4d**: drag and drop in the drawing (move, resize handle, arrow-key nudge), Delete, undo, duplicate (⌘C/⌘V or ⧉), a bigger drawing
 - [ ] **M5**: Customer view: tap a color, tap a part; summary to copy into an order
 - [ ] **M6**: Compare designs side by side; share a design by link
 - [ ] **M7**: Hardware photos (clips, buckles) as pieces; texture photos on swatches
 - [ ] **M8**: Polish: screenshots, design notes, v1.0
 
-Ideas for later: engraving text on a nameplate piece; drag to move pieces
-in the editor (presentation only).
+Ideas for later: engraving text on a nameplate piece.
 
 Order and scope are planned together at each check-in. The roadmap was
 reshaped after reviewing a manual approach (recoloring product photos in

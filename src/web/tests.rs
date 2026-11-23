@@ -1079,3 +1079,19 @@ async fn adding_a_shape_shows_a_ready_row_then_save_keeps_it() {
     assert_eq!(saved.pieces.len(), n + 1);
     assert_eq!(saved.pieces[n].label, "Nameplate");
 }
+
+#[tokio::test]
+async fn duplicating_a_shape_shows_the_copy_unsaved() {
+    let (app, db) = setup().await;
+    let t = two_tone(&db).await;
+    let uri = format!("/templates/{LEASH_TWO_TONE}/shapes");
+    let reply = post(&app, &uri, &shapes_form(&PieceRow::of(&t), "&duplicate=0")).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(
+        reply
+            .html
+            .contains(r#"name="piece_label_1" value="Clip copy""#)
+    );
+    assert!(reply.html.contains("Not saved yet."));
+    assert_eq!(two_tone(&db).await, t, "nothing saved");
+}

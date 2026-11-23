@@ -358,6 +358,62 @@ each feature worked, not that a first-time user would find it. Walking
 through a real task ("copy the collar, add a keeper") in the browser would
 have caught both the hidden row and the far-away Save.
 
+## Drag and drop: a hand-written layer, not Fabric.js (M4d)
+
+Typing coordinates was the hardest part of making a template, so the
+drawing can now be edited directly: drag a shape to move it, drag its
+corner square to resize it, arrow keys to nudge, Delete, undo, duplicate.
+
+**Decided (with Katiana, 2026-11-23): hand-write it on the Rust-drawn
+SVG, borrowing ShapeKit's interaction design but not its library.**
+Katiana's ShapeKit (github.com/katianawieser/shapeKit) does drag and drop
+with Fabric.js 5.3: Fabric draws the shapes on a canvas and gives
+selection, dragging and corner handles for free. There, Fabric's canvas
+*is* the data. Here the Rust model is the data and Rust's SVG is what
+customers will see, so Fabric would be a second renderer that has to agree
+with the first (rounded ends and triangle sides stretched mid-drag, and
+rotation/skew to switch off because the model has no rotation). A small
+layer on the SVG avoids that: **dragging only writes numbers into the
+form's boxes**, exactly as typing would, and the live preview (M4c) sends
+them to Rust, which redraws and checks. The form stays the single source of
+truth on the page; typing still works for exact values.
+
+From ShapeKit, deliberately kept: click to select, corner handle to
+resize, Delete removes, Cmd/Ctrl+Z undoes with snapshots after each change,
+Cmd/Ctrl+C then V pastes a copy moved by 10, and shortcuts never fire
+while typing in a box.
+
+Details worth knowing:
+- **Screen → template units** with the SVG's own transform
+  (`getScreenCTM().inverse()`), so it's right at any drawing size. Checked:
+  a 120 px drag on a drawing at 1.2 units/px moved the shape 144 units.
+- **While dragging, the shape slides on screen** (an SVG `transform`); the
+  boxes change once, on release. Live-preview replies are ignored mid-drag
+  so the drawing isn't swapped out under the pointer.
+- **Resizing shows a dashed box**, not a stretched shape: stretching would
+  bend a rounded end or a triangle wrongly. Rust redraws it on release.
+- **Numbers are kept to what the boxes accept** (their own `min`/`max`,
+  written by the server), whole numbers only. Past the canvas edge is
+  allowed and listed as a problem, as when typing.
+- **Duplicate is a Rust action** (`editing::duplicate_row`, a ⧉ button on
+  each row, so it works without JavaScript); ⌘V presses that button.
+  Delete ticks the row's Remove box. Undo restores the form's values.
+- **Undo covers changes since the page loaded.** Add, Duplicate and the
+  arrows go through the server and reload the page (and its history).
+  Making them client-side would mean building rows in JS; not worth it yet.
+- **The drawing keeps its proportions** (a collar is wide and short) with a
+  height cap, instead of a fixed height that left a collar in a tall empty
+  box. "Bigger drawing" raises the cap and widens the column (remembered
+  per browser). In the editor the drawing shows a little past the canvas,
+  with the canvas edge dashed, so handles at the edge can be grabbed and a
+  shape dragged out stays visible.
+- **Touch:** pointer events cover mouse, pen and touch; the drawing sets
+  `touch-action: none` so a drag on it doesn't scroll the page.
+
+Checked in headless Firefox by doing a real task (copy the collar, add a
+shape, drag, resize, nudge, undo, copy/paste, delete the copy, type in a
+box, save), after the lesson from the first real use.
+
 ## Respecting other people's work
 
 The app was inspired by one company's tool, but the repo contains no

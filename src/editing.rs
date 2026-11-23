@@ -321,6 +321,31 @@ pub fn add_row(template: &Template, rows: &mut Vec<PieceRow>) -> usize {
     rows.len() - 1
 }
 
+/// How far a duplicate is moved from the original (right and down), so it's
+/// visible rather than exactly on top (the same idea as ShapeKit's paste).
+pub const DUPLICATE_OFFSET: u32 = 10;
+
+/// Put a copy of row `index` right after it ("Clip copy", moved by
+/// [`DUPLICATE_OFFSET`]); returns the copy's index, or None if there's no
+/// such row. Boxes that aren't numbers are copied as typed (the copy then
+/// has the same problem as the original, and the form says so).
+pub fn duplicate_row(rows: &mut Vec<PieceRow>, index: usize) -> Option<usize> {
+    let original = rows.get(index)?;
+    let shifted = |text: &str| match text.trim().parse::<u32>() {
+        Ok(n) => (n + DUPLICATE_OFFSET).to_string(),
+        Err(_) => text.to_string(),
+    };
+    let copy = PieceRow {
+        label: format!("{} copy", original.label.trim()),
+        x: shifted(&original.x),
+        y: shifted(&original.y),
+        remove: false,
+        ..original.clone()
+    };
+    rows.insert(index + 1, copy);
+    Some(index + 1)
+}
+
 /// For each piece `apply_pieces` makes from `rows`, the row it came from.
 /// Removed rows make no piece, so after a removal the
 /// fourth shape drawn may be the fifth row. The editor uses this to jump from
@@ -778,5 +803,39 @@ mod tests {
         let map = row_of_each_piece(&r);
         assert_eq!(map[..3], [0, 2, 3]);
         assert_eq!(map.len(), apply_pieces(&t, &r).unwrap().pieces.len());
+    }
+
+    #[test]
+    fn duplicating_a_row_puts_a_moved_copy_after_it() {
+        let t = leash();
+        let mut r = PieceRow::of(&t);
+        let rivet = r.iter().position(|r| r.label == "Top rivet").unwrap();
+        assert_eq!(duplicate_row(&mut r, rivet), Some(rivet + 1));
+        let (original, copy) = (&r[rivet], &r[rivet + 1]);
+        assert_eq!(copy.label, "Top rivet copy");
+        assert_eq!(
+            copy.x.parse::<u32>().unwrap(),
+            original.x.parse::<u32>().unwrap() + 10
+        );
+        assert_eq!(
+            copy.y.parse::<u32>().unwrap(),
+            original.y.parse::<u32>().unwrap() + 10
+        );
+        assert_eq!(
+            (copy.shape.as_str(), copy.r.as_str(), copy.fill.as_str()),
+            (
+                original.shape.as_str(),
+                original.r.as_str(),
+                original.fill.as_str()
+            )
+        );
+        let changed = apply_pieces(&t, &r).unwrap();
+        assert_eq!(changed.pieces.len(), t.pieces.len() + 1);
+
+        // A removed row's copy isn't removed; a missing row copies nothing.
+        r[0].remove = true;
+        duplicate_row(&mut r, 0);
+        assert!(!r[1].remove);
+        assert_eq!(duplicate_row(&mut r, 99), None);
     }
 }

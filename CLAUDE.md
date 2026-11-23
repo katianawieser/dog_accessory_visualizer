@@ -206,6 +206,18 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   event). Parts are wrapping labelled rows (`ol.part-rows`), no table.
   133 tests. Lesson: walk through a real task in the browser, not just
   per-feature checks.
+- **M4d done (drag and drop; Katiana chose hand-written over Fabric.js,
+  2026-11-23, after showing her ShapeKit repo which uses Fabric 5.3):**
+  editor.js sections: select (click shape / focus row; outline + resize
+  handle in an SVG `g.overlay`, canvas edge `g.edge`), drag to move
+  (transform while dragging, write x/y on release), handle resize (dashed
+  box, write w/h or r), arrow nudge (Shift 10), Delete ticks Remove,
+  Cmd+Z undo (form snapshots; reset by page reloads), Cmd+C/V presses the
+  row's ⧉ (`duplicate=i` → `editing::duplicate_row`, +10 offset, "X copy"),
+  "Bigger drawing" toggle (localStorage `editor-big`). Writes clamp to the
+  boxes' min/max. Drawing svg `height: auto; max-height` (keeps proportions).
+  135 tests. Firefox walkthrough `ff/m4d.py` (WebDriver PerformActions for
+  pointer/keys; Meta = \ue03d).
 
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking
