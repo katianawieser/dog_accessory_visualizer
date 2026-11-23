@@ -67,6 +67,7 @@ pub fn router(state: AppState) -> Router {
         .route("/templates/{id}", get(templates::edit))
         .route("/templates/{id}/settings", post(templates::settings))
         .route("/templates/{id}/parts", post(templates::parts))
+        .route("/templates/{id}/shapes", post(templates::shapes))
         .route("/templates/{id}/delete", post(templates::delete))
         .route("/palettes", get(palettes::list).post(palettes::create))
         .route("/palettes/{id}", get(palettes::show))

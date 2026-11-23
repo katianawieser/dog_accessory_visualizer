@@ -163,6 +163,22 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   row, read-only shapes list via `describe_shape`, Duplicate, Delete),
   POST settings/parts/delete. Shared `templates/preview.html`. Parts rows
   stack as cards under 600px. 113 tests; checked in headless Chrome (no JS).
+- **M4b done:** `editing.rs` adds `PieceRow` (all fields as typed;
+  `is_new` add row; `of`, `blank`, `is_circle`, `has_side`), `SHAPES`/`SIDES`
+  keys = DB words, `FIXED`/`part_fill` ("part:Strap"), `rows_for_page`,
+  `move_row("up:3")`, `apply_pieces` (refuses only unsaveable: bad number
+  0..=MAX_SIZE, no label, bad side/shape/hex, unknown part; drafts OK).
+  `MAX_SIZE` moved to editing.rs (re-exported by forms). `FormData::
+  piece_rows` (`piece_{field}_{i}`, `piece_count`, `piece_new_i`,
+  `piece_remove_i`). POST `/templates/{id}/shapes`: only `action=save` saves
+  (→ `#shapes`); Preview / `move=` re-show the page drawn from unsaved rows
+  ("Preview: not saved yet", 200; errors 422). Off-screen first submit
+  button so Enter saves; arrows use `formaction …#piece-N`. Editor layout:
+  sticky preview column left, settings/parts/shapes right. `describe_shape`
+  removed. 124 tests. **Checked in headless Firefox** (Enter saves, arrow
+  lands on row, preview, sticky, 375px via iframe: Firefox headless also
+  won't go below 500px wide). Stylesheet is compiled in: restart the
+  server after CSS changes.
 
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking

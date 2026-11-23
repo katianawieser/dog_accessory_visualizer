@@ -1,10 +1,15 @@
-//! Template pages (M4a): the list, "new template", and the editor page with
-//! settings (name, canvas) and parts (zones and the palette each offers).
-//! Editing the shapes themselves comes in M4b; this page lists them.
+//! Template pages: the list, "new template", and the editor page with
+//! settings (name, canvas), parts (zones and the palette each offers; M4a)
+//! and the shapes table (M4b).
 //!
 //! - `/templates`: every template drawn with example colors; drafts marked.
 //! - `/templates/new`: start blank, from a starter shape, or as a copy.
 //! - `/templates/{id}`: preview, problems, settings, parts, shapes, delete.
+//!
+//! The shapes form is one table for every shape, saved whole. Its Preview
+//! and ↑/↓ buttons send the same form but don't save: the page comes back
+//! drawn from the unsaved rows, marked "not saved yet". That works without
+//! JavaScript; M4c adds a live preview on top.
 //!
 //! Templates with problems save fine: they're drafts. The problems are
 //! listed on the page, and (M5) customers only see templates without any.
@@ -20,8 +25,11 @@ use super::forms::{FormData, OptionView, size};
 use super::palettes::ChipView;
 use super::{AppError, AppState, render};
 use crate::db::DbError;
-use crate::editing::{PartRow, apply_parts, pieces_using};
-use crate::models::{Design, Fill, Palette, Shape, Side, Template as Product, TemplateId};
+use crate::editing::{
+    FIXED, PartRow, PieceRow, SHAPES, SIDES, apply_parts, apply_pieces, move_row, part_fill,
+    pieces_using, rows_for_page,
+};
+use crate::models::{Design, Palette, Template as Product, TemplateId, same_name};
 use crate::render;
 use crate::starters::{BLANK_SIZE, Starter};
 
@@ -65,26 +73,6 @@ fn form_problem(e: DbError) -> Result<String, AppError> {
     match e {
         DbError::Duplicate { .. } | DbError::Invalid(_) => Ok(e.to_string()),
         other => Err(other.into()),
-    }
-}
-
-/// "Rounded end (bottom) · 40×110 at (100, 152)", for the shapes list.
-pub fn describe_shape(shape: &Shape) -> String {
-    let side = |s: Side| match s {
-        Side::Top => "top",
-        Side::Bottom => "bottom",
-        Side::Left => "left",
-        Side::Right => "right",
-    };
-    match *shape {
-        Shape::Rect { x, y, w, h } => format!("Rectangle · {w}×{h} at ({x}, {y})"),
-        Shape::RoundedEnd { x, y, w, h, end } => {
-            format!("Rounded end ({}) · {w}×{h} at ({x}, {y})", side(end))
-        }
-        Shape::Triangle { x, y, w, h, points } => {
-            format!("Triangle pointing {} · {w}×{h} at ({x}, {y})", side(points))
-        }
-        Shape::Circle { cx, cy, r } => format!("Circle · radius {r} at ({cx}, {cy})"),
     }
 }
 
@@ -361,13 +349,77 @@ struct PartView {
     remove: bool,
 }
 
+/// One row of the shapes form, with its choices.
 struct PieceView {
-    label: String,
-    shape: String,
-    /// The part that colors it, or None for a fixed color.
-    zone: Option<String>,
-    /// The fixed color, for the dot.
-    fixed_hex: Option<String>,
+    index: usize,
+    /// Counted from 1, as in messages ("Shape 3").
+    number: usize,
+    row: PieceRow,
+    shapes: Vec<OptionView>,
+    sides: Vec<OptionView>,
+    /// The template's parts, then "fixed color".
+    fills: Vec<OptionView>,
+    fixed: bool,
+    can_up: bool,
+    can_down: bool,
+}
+
+/// The choices of a shape row's "Color" select. A part that no longer
+/// exists stays listed (marked) rather than silently becoming another.
+fn fill_options(template: &Product, row: &PieceRow) -> Vec<OptionView> {
+    let chosen = row.fill.strip_prefix("part:");
+    let mut options: Vec<OptionView> = template
+        .zones
+        .iter()
+        .map(|z| OptionView {
+            value: part_fill(&z.name),
+            label: format!("Part: {}", z.name),
+            selected: chosen.is_some_and(|c| same_name(c, &z.name)),
+        })
+        .collect();
+    if let Some(missing) = chosen.filter(|c| template.zone(c).is_none()) {
+        options.push(OptionView {
+            value: row.fill.clone(),
+            label: format!("Part: {missing} (missing)"),
+            selected: true,
+        });
+    }
+    options.push(OptionView {
+        value: FIXED.into(),
+        label: "Fixed color".into(),
+        selected: row.fill == FIXED,
+    });
+    options
+}
+
+fn key_options(keys: &[(&str, &str)], chosen: &str) -> Vec<OptionView> {
+    keys.iter()
+        .map(|&(value, label)| OptionView {
+            value: value.into(),
+            label: label.into(),
+            selected: value == chosen,
+        })
+        .collect()
+}
+
+fn piece_views(template: &Product, rows: Vec<PieceRow>) -> Vec<PieceView> {
+    let rows = rows_for_page(template, rows);
+    // The add row is last; the row above it can't move down into it.
+    let last_shape = rows.len().saturating_sub(2);
+    rows.into_iter()
+        .enumerate()
+        .map(|(index, row)| PieceView {
+            index,
+            number: index + 1,
+            shapes: key_options(&SHAPES, &row.shape),
+            sides: key_options(&SIDES, &row.side),
+            fills: fill_options(template, &row),
+            fixed: row.fill == FIXED,
+            can_up: !row.is_new && index > 0,
+            can_down: !row.is_new && index < last_shape,
+            row,
+        })
+        .collect()
 }
 
 #[derive(Template)]
@@ -383,6 +435,10 @@ struct EditPage {
     part_count: usize,
     parts_errors: Vec<String>,
     pieces: Vec<PieceView>,
+    piece_count: usize,
+    pieces_errors: Vec<String>,
+    /// The preview shows the shapes form's unsaved rows.
+    unsaved: bool,
 }
 
 /// What a re-shown editor page keeps from a failed form.
@@ -390,6 +446,15 @@ struct EditPage {
 struct Kept {
     settings: Option<(SettingsFields, Vec<String>)>,
     parts: Option<(Vec<PartRow>, Vec<String>)>,
+    pieces: Option<KeptPieces>,
+}
+
+/// The shapes form as sent, its problems, and (from Preview or a move,
+/// when the rows are usable) the unsaved template to draw.
+struct KeptPieces {
+    rows: Vec<PieceRow>,
+    errors: Vec<String>,
+    unsaved: Option<Product>,
 }
 
 async fn edit_page(
@@ -442,13 +507,21 @@ async fn edit_page(
         })
         .collect();
 
+    let (piece_rows, pieces_errors, unsaved) = match kept.pieces {
+        Some(k) => (k.rows, k.errors, k.unsaved),
+        None => (PieceRow::of(template), vec![], None),
+    };
+    let pieces = piece_views(template, piece_rows);
+    // What's drawn: the unsaved shapes if previewing, else the saved template.
+    let shown = unsaved.as_ref().unwrap_or(template);
+
     render(
         status,
         EditPage {
             id: id.0,
             name: template.name.clone(),
-            preview: preview(template, &palettes),
-            problems: template
+            preview: preview(shown, &palettes),
+            problems: shown
                 .problems(&palettes)
                 .iter()
                 .map(ToString::to_string)
@@ -458,22 +531,10 @@ async fn edit_page(
             part_count: parts.len(),
             parts,
             parts_errors,
-            pieces: template
-                .pieces
-                .iter()
-                .map(|p| PieceView {
-                    label: p.label.clone(),
-                    shape: describe_shape(&p.shape),
-                    zone: match &p.fill {
-                        Fill::Zone(z) => Some(z.clone()),
-                        Fill::Fixed(_) => None,
-                    },
-                    fixed_hex: match &p.fill {
-                        Fill::Fixed(hex) => Some(hex.to_string()),
-                        Fill::Zone(_) => None,
-                    },
-                })
-                .collect(),
+            piece_count: pieces.len(),
+            pieces,
+            pieces_errors,
+            unsaved: unsaved.is_some(),
         },
     )
 }
@@ -551,6 +612,48 @@ pub async fn parts(
     edit_page(&state, id, StatusCode::UNPROCESSABLE_ENTITY, kept).await
 }
 
+/// `POST /templates/{id}/shapes`: the whole shapes table. Only the Save
+/// button (`action=save`, also what Enter presses) saves. Preview
+/// (`action=preview`) and the arrows (`move=up:3`) show the page drawn from
+/// the unsaved rows instead.
+pub async fn shapes(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Form(pairs): Form<Vec<(String, String)>>,
+) -> Result<Response, AppError> {
+    let id = TemplateId(id);
+    let template = state.db.get_template(id).await?.item;
+    let form = FormData::new(pairs);
+    let mut rows = form.piece_rows();
+    move_row(&mut rows, &form.text("move"));
+    let save = form.text("action") == "save";
+
+    let (errors, unsaved) = match apply_pieces(&template, &rows) {
+        Ok(changed) if save => match state.db.update_template(id, &changed).await {
+            Ok(()) => {
+                return Ok(Redirect::to(&format!("/templates/{}#shapes", id.0)).into_response());
+            }
+            Err(e) => (vec![form_problem(e)?], None),
+        },
+        Ok(changed) => (vec![], Some(changed)),
+        Err(errors) => (errors, None),
+    };
+    let status = if errors.is_empty() {
+        StatusCode::OK
+    } else {
+        StatusCode::UNPROCESSABLE_ENTITY
+    };
+    let kept = Kept {
+        pieces: Some(KeptPieces {
+            rows,
+            errors,
+            unsaved,
+        }),
+        ..Kept::default()
+    };
+    edit_page(&state, id, status, kept).await
+}
+
 pub async fn delete(
     State(state): State<AppState>,
     Path(id): Path<i64>,
@@ -562,43 +665,6 @@ pub async fn delete(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn shapes_are_described_in_words() {
-        assert_eq!(
-            describe_shape(&Shape::RoundedEnd {
-                x: 100,
-                y: 152,
-                w: 40,
-                h: 110,
-                end: Side::Bottom
-            }),
-            "Rounded end (bottom) · 40×110 at (100, 152)"
-        );
-        assert_eq!(
-            describe_shape(&Shape::Triangle {
-                x: 1,
-                y: 2,
-                w: 3,
-                h: 4,
-                points: Side::Right
-            }),
-            "Triangle pointing right · 3×4 at (1, 2)"
-        );
-        assert_eq!(
-            describe_shape(&Shape::Circle { cx: 5, cy: 6, r: 7 }),
-            "Circle · radius 7 at (5, 6)"
-        );
-        assert_eq!(
-            describe_shape(&Shape::Rect {
-                x: 0,
-                y: 0,
-                w: 1,
-                h: 2
-            }),
-            "Rectangle · 1×2 at (0, 0)"
-        );
-    }
 
     #[test]
     fn hardware_gets_the_metal_palette_and_straps_another() {

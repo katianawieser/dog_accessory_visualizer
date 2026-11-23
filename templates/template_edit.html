@@ -5,10 +5,13 @@
 <h1>{{ name }} {% if !problems.is_empty() %}<span class="badge draft">Draft</span>{% endif %}</h1>
 
 <div class="editor">
-  <section class="editor-preview">
+  {# On wide screens the drawing stays in view while the forms scroll. #}
+  <section class="editor-preview" id="preview">
+    {% if unsaved %}
+    <p class="unsaved" role="status"><strong>Preview: not saved yet.</strong>
+      Press “Save shapes” to keep these changes.</p>
+    {% endif %}
     {% include "preview.html" %}
-  </section>
-  <section>
     {% if problems.is_empty() %}
     <p class="ok">✓ Ready: customers will be able to use this template.</p>
     {% else %}
@@ -17,7 +20,9 @@
       <ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul>
     </article>
     {% endif %}
+  </section>
 
+  <section class="editor-forms">
     <article id="settings">
       <header><strong>Name and canvas</strong></header>
       {% let errors = settings_errors %}
@@ -31,64 +36,99 @@
         <button type="submit" class="secondary">Save name and canvas</button>
       </form>
     </article>
+
+    <article id="parts">
+      <header><strong>Parts the customer colors</strong></header>
+      <p><small>Each part offers the colors of one palette. Shapes that share a
+        part always match (a clip, D-ring and rivets as one "Hardware" part).
+        Renaming a part renames it on its shapes too.</small></p>
+      {% let errors = parts_errors %}
+      {% include "form_errors.html" %}
+      <form method="post" action="/templates/{{ id }}/parts">
+        <input type="hidden" name="part_count" value="{{ part_count }}">
+        <table class="parts">
+          <thead><tr><th>Part</th><th>Colors from</th><th>Used by</th><th>Remove</th></tr></thead>
+          <tbody>
+            {% for part in parts %}
+            <tr>
+              <td>
+                <input type="hidden" name="part_original_{{ part.index }}" value="{{ part.original }}">
+                <input type="text" name="part_name_{{ part.index }}" value="{{ part.name }}"
+                       {% if part.original.is_empty() %}placeholder="Add a part…"{% endif %} aria-label="Part name">
+              </td>
+              <td>
+                <select name="part_palette_{{ part.index }}" aria-label="Palette">
+                  {% for o in part.palettes %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
+                </select>
+              </td>
+              <td class="used-by"><small>{% if part.used_by.is_empty() %}{% if !part.original.is_empty() %}<em>no shapes yet</em>{% endif %}{% else %}{{ part.used_by }}{% endif %}</small></td>
+              <td>{% if !part.original.is_empty() %}<label class="remove"><input type="checkbox" name="part_remove_{{ part.index }}"{% if part.remove %} checked{% endif %}> <span class="phone-only">Remove {{ part.name }}</span><span class="sr-only wide-only">Remove {{ part.name }}</span></label>{% endif %}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        <button type="submit">Save parts</button>
+      </form>
+    </article>
+
+    <article id="shapes">
+      <header><strong>Shapes</strong> <small>drawn in this order: later ones on top</small></header>
+      <p><small>X and Y are the top-left corner, or a circle's center. Circles
+        use Radius; other shapes use Width and Height, and a rounded end or
+        triangle also uses Side. Boxes a shape doesn't use are greyed out.
+        Preview and the arrows show your changes without saving them.</small></p>
+      {% let errors = pieces_errors %}
+      {% include "form_errors.html" %}
+      <form method="post" action="/templates/{{ id }}/shapes#shapes">
+        {# Enter in a box presses the first button of a form. This one comes
+           first, so Enter saves (not "move the first shape up"). It's off
+           screen rather than hidden: a hidden button isn't pressed. #}
+        <button type="submit" name="action" value="save" class="default-submit" tabindex="-1" aria-hidden="true">Save shapes</button>
+        <input type="hidden" name="piece_count" value="{{ piece_count }}">
+        <ol class="pieces">
+          {% for p in pieces %}
+          {% let i = p.index %}
+          <li class="piece{% if p.row.is_new %} new{% endif %}{% if p.row.remove %} removing{% endif %}" id="piece-{{ i }}">
+            {% if p.row.is_new %}<input type="hidden" name="piece_new_{{ i }}" value="1">{% endif %}
+            <div class="piece-line">
+              <span class="piece-number" aria-hidden="true">{% if p.row.is_new %}+{% else %}{{ p.number }}{% endif %}</span>
+              <label class="f wide">Label
+                <input type="text" name="piece_label_{{ i }}" value="{{ p.row.label }}"{% if p.row.is_new %} placeholder="Add a shape…"{% endif %}></label>
+              <label class="f wide">Shape
+                <select name="piece_shape_{{ i }}">{% for o in p.shapes %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></label>
+              <label class="f side{% if !p.row.has_side() %} unused{% endif %}">Side
+                <select name="piece_side_{{ i }}">{% for o in p.sides %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></label>
+              <label class="f wide">Color
+                <select name="piece_fill_{{ i }}">{% for o in p.fills %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></label>
+              <label class="f hex{% if !p.fixed %} unused{% endif %}">Fixed
+                <input type="color" name="piece_hex_{{ i }}" value="{{ p.row.hex }}"></label>
+            </div>
+            <div class="piece-line">
+              <span class="piece-number"></span>
+              <label class="f num">X <input type="number" name="piece_x_{{ i }}" value="{{ p.row.x }}" min="0" max="5000" inputmode="numeric"></label>
+              <label class="f num">Y <input type="number" name="piece_y_{{ i }}" value="{{ p.row.y }}" min="0" max="5000" inputmode="numeric"></label>
+              <label class="f num{% if p.row.is_circle() %} unused{% endif %}">Width <input type="number" name="piece_w_{{ i }}" value="{{ p.row.w }}" min="0" max="5000" inputmode="numeric"></label>
+              <label class="f num{% if p.row.is_circle() %} unused{% endif %}">Height <input type="number" name="piece_h_{{ i }}" value="{{ p.row.h }}" min="0" max="5000" inputmode="numeric"></label>
+              <label class="f num{% if !p.row.is_circle() %} unused{% endif %}">Radius <input type="number" name="piece_r_{{ i }}" value="{{ p.row.r }}" min="0" max="5000" inputmode="numeric"></label>
+              {% if !p.row.is_new %}
+              <div class="piece-actions">
+                {% if p.can_up %}<button type="submit" name="move" value="up:{{ i }}" formaction="/templates/{{ id }}/shapes#piece-{{ i - 1 }}" class="small secondary outline" aria-label="Move {{ p.row.label }} up" title="Move up (drawn earlier, underneath)">↑</button>{% endif %}
+                {% if p.can_down %}<button type="submit" name="move" value="down:{{ i }}" formaction="/templates/{{ id }}/shapes#piece-{{ i + 1 }}" class="small secondary outline" aria-label="Move {{ p.row.label }} down" title="Move down (drawn later, on top)">↓</button>{% endif %}
+                <label class="remove"><input type="checkbox" name="piece_remove_{{ i }}"{% if p.row.remove %} checked{% endif %}> Remove</label>
+              </div>
+              {% endif %}
+            </div>
+          </li>
+          {% endfor %}
+        </ol>
+        <div class="actions">
+          <button type="submit" name="action" value="save">Save shapes</button>
+          <button type="submit" name="action" value="preview" formaction="/templates/{{ id }}/shapes#preview" class="secondary">Preview</button>
+        </div>
+      </form>
+    </article>
   </section>
 </div>
-
-<article id="parts">
-  <header><strong>Parts the customer colors</strong></header>
-  <p><small>Each part offers the colors of one palette. Shapes that share a
-    part always match (a clip, D-ring and rivets as one "Hardware" part).
-    Renaming a part renames it on its shapes too.</small></p>
-  {% let errors = parts_errors %}
-  {% include "form_errors.html" %}
-  <form method="post" action="/templates/{{ id }}/parts">
-    <input type="hidden" name="part_count" value="{{ part_count }}">
-    <table class="parts">
-      <thead><tr><th>Part</th><th>Colors from</th><th>Used by</th><th>Remove</th></tr></thead>
-      <tbody>
-        {% for part in parts %}
-        <tr>
-          <td>
-            <input type="hidden" name="part_original_{{ part.index }}" value="{{ part.original }}">
-            <input type="text" name="part_name_{{ part.index }}" value="{{ part.name }}"
-                   {% if part.original.is_empty() %}placeholder="Add a part…"{% endif %} aria-label="Part name">
-          </td>
-          <td>
-            <select name="part_palette_{{ part.index }}" aria-label="Palette">
-              {% for o in part.palettes %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
-            </select>
-          </td>
-          <td class="used-by"><small>{% if part.used_by.is_empty() %}{% if !part.original.is_empty() %}<em>no shapes yet</em>{% endif %}{% else %}{{ part.used_by }}{% endif %}</small></td>
-          <td>{% if !part.original.is_empty() %}<label class="remove"><input type="checkbox" name="part_remove_{{ part.index }}"{% if part.remove %} checked{% endif %}> <span class="phone-only">Remove {{ part.name }}</span><span class="sr-only wide-only">Remove {{ part.name }}</span></label>{% endif %}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    <button type="submit">Save parts</button>
-  </form>
-</article>
-
-<article id="shapes">
-  <header><strong>Shapes</strong> <small>(drawn in this order: later ones on top)</small></header>
-  {% if pieces.is_empty() %}
-  <p><em>No shapes yet.</em></p>
-  {% else %}
-  <table class="pieces">
-    <thead><tr><th>#</th><th>Label</th><th>Shape</th><th>Color</th></tr></thead>
-    <tbody>
-      {% for p in pieces %}
-      <tr>
-        <td>{{ loop.index }}</td>
-        <td>{{ p.label }}</td>
-        <td><small>{{ p.shape }}</small></td>
-        <td>{% if let Some(zone) = p.zone %}part: {{ zone }}{% endif %}{% if let Some(hex) = p.fixed_hex %}<span class="dot inline" style="background: {{ hex }}"></span> always <code>{{ hex }}</code>{% endif %}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% endif %}
-  <p><small>Editing shapes comes next (M4b).</small></p>
-</article>
 
 <div class="actions">
   <a href="/templates/new?from={{ id }}" role="button" class="secondary outline">Duplicate</a>

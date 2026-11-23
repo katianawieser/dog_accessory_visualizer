@@ -201,7 +201,7 @@ color can be taken from it.
 - Tested end to end in headless Firefox: a real HEIC photo through the real
   form, converted by `sips`, colors found, one clicked.
 
-## Template editor: one form for all pieces (planned for M4)
+## Template editor: one form for all pieces (decided for M4)
 
 **Decision: every piece of a template is a row in one table, saved
 together.** It's the shape of the data (a template is saved whole, see
@@ -251,6 +251,40 @@ painful, or jumping from the preview to a row still leaves you hunting.
   same reason: it's listed, not refused.
 - `/` now goes to `/templates`; the customer view will get its own address.
 - On a phone, each part row becomes a small card (CSS only).
+
+## The shapes table (M4b)
+
+- **One row per shape, two lines of small labelled boxes**, instead of a
+  wide table: label, shape, side, color, fixed color; then X, Y, Width,
+  Height, Radius, the arrows and Remove. Every kind of shape uses the same
+  boxes; the ones a shape doesn't use are greyed out (not disabled: disabled
+  boxes aren't sent, and keeping them means switching a rectangle to a
+  circle and back loses nothing). A circle's unused width and height start
+  at its diameter, so a switch starts from something sensible.
+- **Only Save saves.** Preview and the ↑/↓ arrows send the same form, and
+  the page comes back drawn from the unsaved rows with "Preview: not saved
+  yet". That lets a maker try an order or a size without committing to it,
+  and it works with no JavaScript. Cost: leaving the page loses an unsaved
+  preview (the banner says so).
+- **Enter saves.** Pressing Enter in a box presses the form's *first* submit
+  button, which would be "move shape 1 down". A save button that's first in
+  the form but off screen fixes that (`display: none` wouldn't: browsers
+  skip a hidden default button). Checked in Firefox.
+- **Arrows land on the moved row:** each arrow posts to
+  `…/shapes#piece-N` (`formaction`), so the page comes back scrolled to
+  where the shape went, not to the top.
+- **What's refused vs. what's a draft:** a box that isn't a number, a
+  missing label (problems name shapes by label), an unknown color or a part
+  that doesn't exist can't be saved: the form comes back with every problem
+  ("Shape 1 ("Clip"): Width must be a whole number from 0 to 5000.").
+  A shape past the canvas edge or of zero size saves as a draft and is
+  listed under "To fix".
+- **No shape ids.** The rows are the list; saving replaces the template's
+  pieces (as decided above). Moving and removing are just list operations,
+  tested in `editing.rs` without a browser or database.
+- **The drawing stays in view** on wide screens (`position: sticky`), so the
+  long form doesn't hide it. On a phone it's above the forms, and the
+  number boxes share one line.
 
 ## Respecting other people's work
 

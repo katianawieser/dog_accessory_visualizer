@@ -33,7 +33,7 @@ design file. Here instead:
   photos), and where that broke down.
 
 **Built with** Rust · Axum · SQLite (sqlx, migrations) · Askama
-server-rendered templates · Pico CSS · the `image` crate. 113 tests. Design decisions and
+server-rendered templates · Pico CSS · the `image` crate. 124 tests. Design decisions and
 trade-offs: **[docs/DESIGN.md](docs/DESIGN.md)**.
 
 ## Quick start
@@ -60,8 +60,13 @@ over, stop the app and delete `visualizer.db*` and `photos/`.
 - **A template's page**: its drawing, what's left to fix, its name and
   canvas size, and its **parts** (Strap, Tip, Hardware…), each with the
   palette it offers. Renaming a part renames it on its shapes; a part that
-  shapes still use can't be removed. Shapes are listed (editing them comes
-  in M4b). Duplicate or delete from the bottom of the page.
+  shapes still use can't be removed. Then the **shapes**: one row each
+  (label, shape, position and size, side, color = a part or a fixed color),
+  drawn in order, later rows on top. Add a shape in the last row, tick
+  Remove, or move rows with ↑/↓. **Preview** and the arrows redraw the
+  picture without saving; **Save shapes** (or Enter) keeps it. Templates
+  with problems still save, as drafts. On wide screens the drawing stays in
+  view while you scroll. Duplicate or delete from the bottom of the page.
 - **Colors**: palettes and their colors. Add a palette, then add colors with
   the color picker and an availability (available, limited stock, out of
   stock). Edit or delete a color from its row. A palette that a template
@@ -116,7 +121,7 @@ and shapes in one transaction, so a template is never half saved.
   - [x] **M3b**: a photo of the real material that can set a color (screen colors are approximate)
 - [ ] **M4**: Maker template editor
   - [x] **M4a**: template pages: list (drafts marked), new (blank, leash or collar starter, or a copy of another), rename, canvas size, parts and their palettes, delete
-  - [ ] **M4b**: the pieces table: every shape in one form, add/remove/reorder rows, save as a draft with its problems listed, Preview button
+  - [x] **M4b**: the pieces table: every shape in one form, add/remove/reorder rows, save as a draft with its problems listed, Preview button
   - [ ] **M4c**: live preview while typing (a small script; the drawing is still made in Rust), then small editor helpers
 - [ ] **M5**: Customer view: tap a color, tap a part; summary to copy into an order
 - [ ] **M6**: Compare designs side by side; share a design by link
@@ -146,7 +151,7 @@ src/
   photo_colors.rs  a photo's main colors in CIE Lab (copied from Munchiko)
   demo.rs     example palettes, and the example templates (made by starters.rs)
   starters.rs ways to start a template: blank, leash or collar shapes + tests
-  editing.rs  changing a template's parts from the editor's form + tests
+  editing.rs  changing a template's parts and shapes from the editor's forms + tests
   main.rs     opens visualizer.db and starts the web server
   web/        the Axum web app
     mod.rs      router, cross-site form check, error pages, stylesheets

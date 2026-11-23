@@ -10,6 +10,7 @@ use tower::ServiceExt;
 use super::{AppState, router};
 use crate::db::Repository;
 use crate::demo;
+use crate::editing::{FIXED, PieceRow, rows_for_page};
 use crate::models::{Availability, Fill, PaletteId, SwatchId, Template as Product, TemplateId};
 use crate::photos::PhotoStore;
 use tempfile::TempDir;
@@ -783,4 +784,160 @@ async fn deleting_a_template() {
             .status,
         StatusCode::NOT_FOUND
     );
+}
+
+// --- Shapes (M4b) ---
+
+/// Percent-encode a form value (enough for these tests: `#`, spaces, `:`).
+fn encode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// The shapes form as the page would send it, followed by `extra`.
+fn shapes_form(rows: &[PieceRow], extra: &str) -> String {
+    let mut form = format!("piece_count={}", rows.len());
+    for (i, r) in rows.iter().enumerate() {
+        for (name, value) in [
+            ("label", &r.label),
+            ("shape", &r.shape),
+            ("x", &r.x),
+            ("y", &r.y),
+            ("w", &r.w),
+            ("h", &r.h),
+            ("r", &r.r),
+            ("side", &r.side),
+            ("fill", &r.fill),
+            ("hex", &r.hex),
+        ] {
+            form += &format!("&piece_{name}_{i}={}", encode(value));
+        }
+        if r.is_new {
+            form += &format!("&piece_new_{i}=1");
+        }
+        if r.remove {
+            form += &format!("&piece_remove_{i}=on");
+        }
+    }
+    form + extra
+}
+
+async fn two_tone(db: &Repository) -> Product {
+    db.get_template(TemplateId(LEASH_TWO_TONE))
+        .await
+        .unwrap()
+        .item
+}
+
+#[tokio::test]
+async fn the_editor_shows_every_shape_as_a_row() {
+    let (app, db) = setup().await;
+    let t = two_tone(&db).await;
+    let page = get(&app, &format!("/templates/{LEASH_TWO_TONE}"))
+        .await
+        .html;
+    for (i, piece) in t.pieces.iter().enumerate() {
+        assert!(page.contains(&format!(
+            "name=\"piece_label_{i}\" value=\"{}\"",
+            piece.label
+        )));
+    }
+    // Plus the add row, and the count covers it.
+    let n = t.pieces.len();
+    assert!(page.contains(&format!("name=\"piece_new_{n}\"")));
+    assert!(page.contains(&format!("name=\"piece_count\" value=\"{}\"", n + 1)));
+    // The first can't move up, the last can't move down.
+    assert!(!page.contains("value=\"up:0\""));
+    assert!(page.contains("value=\"down:0\""));
+    assert!(!page.contains(&format!("value=\"down:{}\"", n - 1)));
+}
+
+#[tokio::test]
+async fn saving_shapes() {
+    let (app, db) = setup().await;
+    let t = two_tone(&db).await;
+    let mut rows = rows_for_page(&t, PieceRow::of(&t));
+    rows[0].remove = true; // the clip
+    rows[1].fill = FIXED.into(); // the swivel: fixed red
+    rows[1].hex = "#CC0000".into();
+    let new = rows.last_mut().unwrap();
+    new.label = "Keeper".into();
+    new.y = "300".into();
+
+    let uri = format!("/templates/{LEASH_TWO_TONE}/shapes");
+    let reply = post(&app, &uri, &shapes_form(&rows, "&action=save")).await;
+    assert_eq!(
+        reply.location,
+        Some(format!("/templates/{LEASH_TWO_TONE}#shapes"))
+    );
+    let saved = two_tone(&db).await;
+    assert_eq!(saved.pieces.len(), t.pieces.len());
+    assert_eq!(saved.pieces[0].label, "Swivel");
+    assert_eq!(
+        saved.pieces[0].fill,
+        Fill::Fixed(crate::models::Hex::parse("#cc0000").unwrap())
+    );
+    assert_eq!(saved.pieces.last().unwrap().label, "Keeper");
+}
+
+#[tokio::test]
+async fn preview_and_moves_show_changes_without_saving() {
+    let (app, db) = setup().await;
+    let t = two_tone(&db).await;
+    let uri = format!("/templates/{LEASH_TWO_TONE}/shapes");
+
+    // Preview: the drawing and problems come from the unsaved rows.
+    let mut rows = PieceRow::of(&t);
+    rows[0].x = "4999".into();
+    let reply = post(&app, &uri, &shapes_form(&rows, "&action=preview")).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.html.contains("Preview: not saved yet."));
+    assert!(reply.html.contains("goes past the edge of the canvas"));
+    assert!(reply.html.contains("value=\"4999\""), "kept as typed");
+    assert_eq!(two_tone(&db).await, t, "nothing saved");
+
+    // An arrow: moved on the page, not saved.
+    let rows = PieceRow::of(&t);
+    let reply = post(&app, &uri, &shapes_form(&rows, "&move=down:0")).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(
+        reply
+            .html
+            .contains("name=\"piece_label_0\" value=\"Swivel\"")
+    );
+    assert!(reply.html.contains("name=\"piece_label_1\" value=\"Clip\""));
+    assert!(reply.html.contains("Preview: not saved yet."));
+    assert_eq!(two_tone(&db).await, t, "nothing saved");
+
+    // A plain page view isn't marked unsaved.
+    let page = get(&app, &format!("/templates/{LEASH_TWO_TONE}"))
+        .await
+        .html;
+    assert!(!page.contains("not saved yet"));
+}
+
+#[tokio::test]
+async fn shape_mistakes_are_shown_back_and_nothing_saved() {
+    let (app, db) = setup().await;
+    let t = two_tone(&db).await;
+    let mut rows = PieceRow::of(&t);
+    rows[0].w = "wide".into();
+    rows[2].label = String::new();
+    let uri = format!("/templates/{LEASH_TWO_TONE}/shapes");
+    let reply = post(&app, &uri, &shapes_form(&rows, "&action=save")).await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        reply
+            .html
+            .contains("Shape 1 (&#34;Clip&#34;): Width must be a whole number")
+    );
+    assert!(reply.html.contains("Shape 3 needs a label."));
+    assert!(reply.html.contains("value=\"wide\""), "kept as typed");
+    assert!(!reply.html.contains("not saved yet"), "nothing to preview");
+    assert_eq!(two_tone(&db).await, t);
 }

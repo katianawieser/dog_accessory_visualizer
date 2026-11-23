@@ -4,7 +4,8 @@
 //! hand us those pairs as a plain list, and [`FormData`] reads from it (the
 //! same helper as Munchiko Calendar's).
 
-use crate::editing::PartRow;
+pub use crate::editing::MAX_SIZE;
+use crate::editing::{PartRow, PieceRow};
 use crate::models::{Availability, Hex, Swatch};
 
 /// The fields of one form submission.
@@ -45,6 +46,31 @@ impl FormData {
             })
             .collect()
     }
+
+    /// The shapes form's rows, numbered the same way (`piece_label_0`, …,
+    /// `piece_count`). `piece_new_{i}` marks the empty "add a shape" row.
+    pub fn piece_rows(&self) -> Vec<PieceRow> {
+        let count: usize = self.text("piece_count").parse().unwrap_or(0);
+        (0..count.min(MAX_ROWS))
+            .map(|i| {
+                let field = |name: &str| self.text(&format!("piece_{name}_{i}"));
+                PieceRow {
+                    is_new: self.checked(&format!("piece_new_{i}")),
+                    label: field("label"),
+                    shape: field("shape"),
+                    x: field("x"),
+                    y: field("y"),
+                    w: field("w"),
+                    h: field("h"),
+                    r: field("r"),
+                    side: field("side"),
+                    fill: field("fill"),
+                    hex: field("hex"),
+                    remove: self.checked(&format!("piece_remove_{i}")),
+                }
+            })
+            .collect()
+    }
 }
 
 /// More rows than any real form has: a guard against a crafted
@@ -71,10 +97,6 @@ impl OptionView {
             .collect()
     }
 }
-
-/// Largest canvas side: far bigger than any leash drawing needs, small
-/// enough that a typo (an extra zero or three) is caught.
-pub const MAX_SIZE: u32 = 5000;
 
 /// A canvas width or height from a number box.
 pub fn size(text: &str, what: &str) -> Result<u32, String> {
@@ -232,6 +254,39 @@ mod tests {
         assert!(form(&[("part_count", "lots")]).part_rows().is_empty());
         assert_eq!(
             form(&[("part_count", "99999999")]).part_rows().len(),
+            MAX_ROWS
+        );
+    }
+
+    #[test]
+    fn piece_rows_are_read_by_number() {
+        let rows = form(&[
+            ("piece_count", "2"),
+            ("piece_label_0", " Clip "),
+            ("piece_shape_0", "circle"),
+            ("piece_x_0", "120"),
+            ("piece_r_0", "9"),
+            ("piece_fill_0", "part:Hardware"),
+            ("piece_remove_0", "on"),
+            ("piece_new_1", "1"),
+            ("piece_label_1", ""),
+        ])
+        .piece_rows();
+        assert_eq!(rows.len(), 2);
+        let clip = &rows[0];
+        assert_eq!(
+            (
+                clip.label.as_str(),
+                clip.shape.as_str(),
+                clip.x.as_str(),
+                clip.r.as_str()
+            ),
+            ("Clip", "circle", "120", "9")
+        );
+        assert!(clip.remove && !clip.is_new && clip.w.is_empty());
+        assert!(rows[1].is_new && !rows[1].remove);
+        assert_eq!(
+            form(&[("piece_count", "99999999")]).piece_rows().len(),
             MAX_ROWS
         );
     }
