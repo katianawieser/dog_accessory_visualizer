@@ -179,6 +179,21 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   lands on row, preview, sticky, 375px via iframe: Firefox headless also
   won't go below 500px wide). Stylesheet is compiled in: restart the
   server after CSS changes.
+- **M4c done (M4 complete):** `static/editor.js` (first JS; served from
+  `/static/editor.js`, include_str; ~100 lines, no rules): debounced POST of
+  the shapes form to `/templates/{id}/shapes/preview` → `LivePanel` partial
+  `templates/template_live.html` (parts `#live-status`, `#live-drawing`
+  `data-rows`, `#live-problems`, each `data-live`; reply without drawing when
+  rows can't be drawn → page keeps last drawing); greying via `data-uses`
+  on options (from `editing::SHAPES: [RowChoice {value,label,uses}]`,
+  `FIXED_USES`) + `data-field` on boxes; `PieceRow::uses(field)` replaced
+  is_circle/has_side; click a shape → row (`render` adds `data-piece="i"`;
+  `editing::row_of_each_piece`), focused row outlines its shape (`.picked`).
+  Unsaved banner now = rows differ from saved. EditPage has `draft` (saved
+  template) + `live`. base.html has `{% block scripts %}`. 132 tests.
+  **Checked in headless Firefox** (`ff/m4c.py`): live redraw, greying,
+  click → row, Save; note WebDriver ElementClear fires no `input` event, use
+  Backspace keys to test emptying a box.
 
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking

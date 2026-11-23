@@ -111,7 +111,7 @@ code that knows SQL. Tests run every query against in-memory SQLite.
 - Sizes of 0 are allowed in the database on purpose: the template checks
   explain that problem in words, which a CHECK failure can't.
 
-## Web: server-rendered pages, no JavaScript (yet)
+## Web: server-rendered pages, JavaScript only on top
 
 Same approach as Munchiko Calendar: Axum serves HTML rendered by Askama
 templates (compiled into Rust, so a template typo is a build error), with
@@ -285,6 +285,43 @@ painful, or jumping from the preview to a row still leaves you hunting.
 - **The drawing stays in view** on wide screens (`position: sticky`), so the
   long form doesn't hide it. On a phone it's above the forms, and the
   number boxes share one line.
+
+## Live preview: the script carries, Rust decides (M4c)
+
+The rule for the project is "JS for presentation, logic in Rust". The
+editor's one script, `static/editor.js`, keeps to it like this:
+
+- **The server sends HTML, not data.** As the maker types (after a 150 ms
+  pause), the script posts the shapes form to
+  `POST /templates/{id}/shapes/preview`. Rust reads the rows with the same
+  code as Save (`apply_pieces`), draws them with the same renderer, lists
+  the same problems, and answers with the right-hand panel rendered by the
+  same Askama partial the full page uses (`template_live.html`). The script
+  swaps it in. There's no second copy of the drawing or the checks in JS,
+  and no JSON format to keep in step.
+  *Alternative:* return JSON (SVG + problems) and build the panel in JS.
+  That's more code in JS and a second way to render the same panel.
+- **Unfinished rows don't flicker.** Emptying a box to retype it makes the
+  rows un-drawable for a moment. The reply then has only the reason ("Can't
+  draw this yet: …") and no drawing; the script replaces only the parts a
+  reply contains (`data-live` + id), so the last drawing stays.
+- **Out-of-order replies are ignored** (a counter: only the newest request's
+  reply is used). Network or server failure brings the Preview button back.
+- **Greying out boxes without knowing the rule.** Which boxes a shape uses
+  is one Rust table (`editing::SHAPES`, e.g. circle → `x y r`); the page
+  writes it on each option as `data-uses`, and the script greys out the
+  boxes not listed. A test checks that `apply_pieces` reads exactly the
+  listed boxes for every shape, so the table can't drift from the logic.
+- **Click a shape → its row.** The renderer numbers each drawn piece
+  (`data-piece`). A removed row draws nothing, so piece 4 may be row 5;
+  Rust works out the mapping (`row_of_each_piece`) and puts it on the
+  drawing (`data-rows="0 2 3 …"`). The script only looks it up. The same
+  mapping outlines the shape of the row being edited.
+- **No JavaScript still works:** without the script, the Preview button and
+  plain forms do everything (it hides the button only once it's running).
+- The script is compiled into the binary like the stylesheets and served
+  from `/static/editor.js`; no build step, no framework, ~100 lines.
+- The live endpoint is a POST, so the cross-site check covers it too.
 
 ## Respecting other people's work
 

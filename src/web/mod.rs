@@ -13,9 +13,12 @@
 //!   reach it. Forms are still protected from other websites (see
 //!   [`reject_cross_site`]), because a page you visit can make your own
 //!   browser send requests to localhost.
-//! - No JavaScript yet: the color picker is the browser's own
-//!   `<input type="color">`, which always sends a `#rrggbb` value, and photo
-//!   uploads and "use this color" are plain forms.
+//! - Every page works without JavaScript: the color picker is the browser's
+//!   own `<input type="color">`, which always sends a `#rrggbb` value, and
+//!   photo uploads and "use this color" are plain forms. The one script,
+//!   `static/editor.js` (M4c), adds a live preview to the template editor;
+//!   it holds no rules, it sends the form to a Rust endpoint and shows the
+//!   HTML that comes back.
 
 pub mod forms;
 mod palettes;
@@ -68,6 +71,10 @@ pub fn router(state: AppState) -> Router {
         .route("/templates/{id}/settings", post(templates::settings))
         .route("/templates/{id}/parts", post(templates::parts))
         .route("/templates/{id}/shapes", post(templates::shapes))
+        .route(
+            "/templates/{id}/shapes/preview",
+            post(templates::shapes_preview),
+        )
         .route("/templates/{id}/delete", post(templates::delete))
         .route("/palettes", get(palettes::list).post(palettes::create))
         .route("/palettes/{id}", get(palettes::show))
@@ -91,6 +98,7 @@ pub fn router(state: AppState) -> Router {
         .route("/photos/{id}/thumb", get(photos::serve_thumbnail))
         .route("/static/pico.min.css", get(pico_css))
         .route("/static/style.css", get(style_css))
+        .route("/static/editor.js", get(editor_js))
         .fallback(not_found)
         .layer(middleware::from_fn(reject_cross_site))
         .with_state(state)
@@ -219,11 +227,19 @@ fn render(status: StatusCode, page: impl Template) -> Result<Response, AppError>
 }
 
 // ---------------------------------------------------------------------------
-// Stylesheets
+// Stylesheets and the editor script
 // ---------------------------------------------------------------------------
 
 const PICO_CSS: &str = include_str!("../../static/pico.min.css");
 const STYLE_CSS: &str = include_str!("../../static/style.css");
+const EDITOR_JS: &str = include_str!("../../static/editor.js");
+
+async fn editor_js() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        EDITOR_JS,
+    )
+}
 
 async fn pico_css() -> impl IntoResponse {
     (

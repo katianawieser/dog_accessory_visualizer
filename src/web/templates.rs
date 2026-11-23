@@ -9,7 +9,14 @@
 //! The shapes form is one table for every shape, saved whole. Its Preview
 //! and ↑/↓ buttons send the same form but don't save: the page comes back
 //! drawn from the unsaved rows, marked "not saved yet". That works without
-//! JavaScript; M4c adds a live preview on top.
+//! JavaScript.
+//!
+//! **Live preview (M4c).** With JavaScript, `static/editor.js` sends the
+//! shapes form to `POST /templates/{id}/shapes/preview` as the maker types.
+//! That returns the right-hand panel as HTML ([`LivePanel`], the same
+//! partial the full page includes), and the script swaps it in. So the
+//! drawing and every check still come from Rust; the script only carries
+//! the form there and the answer back.
 //!
 //! Templates with problems save fine: they're drafts. The problems are
 //! listed on the page, and (M5) customers only see templates without any.
@@ -26,8 +33,8 @@ use super::palettes::ChipView;
 use super::{AppError, AppState, render};
 use crate::db::DbError;
 use crate::editing::{
-    FIXED, PartRow, PieceRow, SHAPES, SIDES, apply_parts, apply_pieces, move_row, part_fill,
-    pieces_using, rows_for_page,
+    FIXED, FIXED_USES, PartRow, PieceRow, SHAPES, SIDES, apply_parts, apply_pieces, move_row,
+    part_fill, pieces_using, row_of_each_piece, rows_for_page,
 };
 use crate::models::{Design, Palette, Template as Product, TemplateId, same_name};
 use crate::render;
@@ -355,41 +362,65 @@ struct PieceView {
     /// Counted from 1, as in messages ("Shape 3").
     number: usize,
     row: PieceRow,
-    shapes: Vec<OptionView>,
+    shapes: Vec<RowOption>,
     sides: Vec<OptionView>,
     /// The template's parts, then "fixed color".
-    fills: Vec<OptionView>,
-    fixed: bool,
+    fills: Vec<RowOption>,
     can_up: bool,
     can_down: bool,
 }
 
+/// A choice in a shape row's Shape or Color select, with the boxes it uses
+/// (`data-uses`), so the editor script can grey out the others when the
+/// choice changes without knowing the rule itself.
+struct RowOption {
+    value: String,
+    label: String,
+    selected: bool,
+    uses: &'static str,
+}
+
 /// The choices of a shape row's "Color" select. A part that no longer
 /// exists stays listed (marked) rather than silently becoming another.
-fn fill_options(template: &Product, row: &PieceRow) -> Vec<OptionView> {
+fn fill_options(template: &Product, row: &PieceRow) -> Vec<RowOption> {
     let chosen = row.fill.strip_prefix("part:");
-    let mut options: Vec<OptionView> = template
+    let mut options: Vec<RowOption> = template
         .zones
         .iter()
-        .map(|z| OptionView {
+        .map(|z| RowOption {
             value: part_fill(&z.name),
             label: format!("Part: {}", z.name),
             selected: chosen.is_some_and(|c| same_name(c, &z.name)),
+            uses: "",
         })
         .collect();
     if let Some(missing) = chosen.filter(|c| template.zone(c).is_none()) {
-        options.push(OptionView {
+        options.push(RowOption {
             value: row.fill.clone(),
             label: format!("Part: {missing} (missing)"),
             selected: true,
+            uses: "",
         });
     }
-    options.push(OptionView {
+    options.push(RowOption {
         value: FIXED.into(),
         label: "Fixed color".into(),
         selected: row.fill == FIXED,
+        uses: FIXED_USES,
     });
     options
+}
+
+fn shape_options(chosen: &str) -> Vec<RowOption> {
+    SHAPES
+        .iter()
+        .map(|c| RowOption {
+            value: c.value.into(),
+            label: c.label.into(),
+            selected: c.value == chosen,
+            uses: c.uses,
+        })
+        .collect()
 }
 
 fn key_options(keys: &[(&str, &str)], chosen: &str) -> Vec<OptionView> {
@@ -411,10 +442,9 @@ fn piece_views(template: &Product, rows: Vec<PieceRow>) -> Vec<PieceView> {
         .map(|(index, row)| PieceView {
             index,
             number: index + 1,
-            shapes: key_options(&SHAPES, &row.shape),
+            shapes: shape_options(&row.shape),
             sides: key_options(&SIDES, &row.side),
             fills: fill_options(template, &row),
-            fixed: row.fill == FIXED,
             can_up: !row.is_new && index > 0,
             can_down: !row.is_new && index < last_shape,
             row,
@@ -422,13 +452,56 @@ fn piece_views(template: &Product, rows: Vec<PieceRow>) -> Vec<PieceView> {
         .collect()
 }
 
+/// The right-hand panel: the drawing, what's left to fix, and whether it
+/// shows unsaved shapes. The full page includes it; the live preview
+/// endpoint sends it alone. Each part carries `data-live` and an id: the
+/// script replaces the parts present in a reply and keeps the others.
+#[derive(Template)]
+#[template(path = "template_live.html")]
+struct LivePanel {
+    /// The drawing shows the shapes form, not what's saved.
+    unsaved: bool,
+    /// Why the form's shapes can't be drawn (live preview only; the full
+    /// page lists these by the form). The previous drawing stays.
+    errors: Vec<String>,
+    /// None when the shapes can't be drawn.
+    drawing: Option<Drawing>,
+}
+
+struct Drawing {
+    preview: Preview,
+    /// For each drawn shape, its row in the form ("0 2 3"), for the
+    /// script's click-a-shape-to-find-its-row.
+    rows: String,
+    problems: Vec<String>,
+}
+
+impl Drawing {
+    fn new(template: &Product, palettes: &[Palette], rows: &[usize]) -> Drawing {
+        Drawing {
+            preview: preview(template, palettes),
+            rows: rows
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(" "),
+            problems: template
+                .problems(palettes)
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+        }
+    }
+}
+
 #[derive(Template)]
 #[template(path = "template_edit.html")]
 struct EditPage {
     id: i64,
     name: String,
-    preview: Preview,
-    problems: Vec<String>,
+    /// The saved template has problems.
+    draft: bool,
+    live: LivePanel,
     settings: SettingsFields,
     settings_errors: Vec<String>,
     parts: Vec<PartView>,
@@ -437,8 +510,6 @@ struct EditPage {
     pieces: Vec<PieceView>,
     piece_count: usize,
     pieces_errors: Vec<String>,
-    /// The preview shows the shapes form's unsaved rows.
-    unsaved: bool,
 }
 
 /// What a re-shown editor page keeps from a failed form.
@@ -511,21 +582,36 @@ async fn edit_page(
         Some(k) => (k.rows, k.errors, k.unsaved),
         None => (PieceRow::of(template), vec![], None),
     };
-    let pieces = piece_views(template, piece_rows);
     // What's drawn: the unsaved shapes if previewing, else the saved template.
-    let shown = unsaved.as_ref().unwrap_or(template);
+    let live = match &unsaved {
+        Some(changed) => LivePanel {
+            unsaved: changed != template,
+            errors: vec![],
+            drawing: Some(Drawing::new(
+                changed,
+                &palettes,
+                &row_of_each_piece(&piece_rows),
+            )),
+        },
+        None => LivePanel {
+            unsaved: false,
+            errors: vec![],
+            drawing: Some(Drawing::new(
+                template,
+                &palettes,
+                &(0..template.pieces.len()).collect::<Vec<_>>(),
+            )),
+        },
+    };
+    let pieces = piece_views(template, piece_rows);
 
     render(
         status,
         EditPage {
             id: id.0,
             name: template.name.clone(),
-            preview: preview(shown, &palettes),
-            problems: shown
-                .problems(&palettes)
-                .iter()
-                .map(ToString::to_string)
-                .collect(),
+            draft: !template.problems(&palettes).is_empty(),
+            live,
             settings,
             settings_errors,
             part_count: parts.len(),
@@ -534,7 +620,6 @@ async fn edit_page(
             piece_count: pieces.len(),
             pieces,
             pieces_errors,
-            unsaved: unsaved.is_some(),
         },
     )
 }
@@ -652,6 +737,34 @@ pub async fn shapes(
         ..Kept::default()
     };
     edit_page(&state, id, status, kept).await
+}
+
+/// `POST /templates/{id}/shapes/preview`: the live preview. Takes the shapes
+/// form as it is right now and answers with the right-hand panel drawn from
+/// it, never saving. When the rows can't be drawn yet (a box emptied while
+/// typing) it sends only the reasons, so the page keeps its last drawing
+/// instead of flickering back to the saved one.
+pub async fn shapes_preview(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Form(pairs): Form<Vec<(String, String)>>,
+) -> Result<Response, AppError> {
+    let template = state.db.get_template(TemplateId(id)).await?.item;
+    let palettes = all_palettes(&state).await?;
+    let rows = FormData::new(pairs).piece_rows();
+    let panel = match apply_pieces(&template, &rows) {
+        Ok(changed) => LivePanel {
+            unsaved: changed != template,
+            errors: vec![],
+            drawing: Some(Drawing::new(&changed, &palettes, &row_of_each_piece(&rows))),
+        },
+        Err(errors) => LivePanel {
+            unsaved: true,
+            errors,
+            drawing: None,
+        },
+    };
+    render(StatusCode::OK, panel)
 }
 
 pub async fn delete(

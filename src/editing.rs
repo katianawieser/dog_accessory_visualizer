@@ -137,13 +137,44 @@ pub fn apply_parts(
 // rounded end or triangle also uses Side. Unused boxes are kept as typed and
 // ignored, so switching a row's shape and back loses nothing.
 
-/// The shape choices: form value (also the database's word) and label.
-pub const SHAPES: [(&str, &str); 4] = [
-    ("rect", "Rectangle"),
-    ("rounded_end", "Rounded end"),
-    ("triangle", "Triangle"),
-    ("circle", "Circle"),
+/// A choice in a shape row's select: form value, label, and the boxes it
+/// uses (space separated, as the page's `data-uses` attribute).
+pub struct RowChoice {
+    pub value: &'static str,
+    pub label: &'static str,
+    pub uses: &'static str,
+}
+
+/// The shape choices. The value is also the database's word. `uses` is the
+/// one place that says which boxes a shape reads: `apply_pieces` reads
+/// exactly these (a test checks),
+/// the page greys out the others, and the editor script (M4c) re-greys them
+/// when the shape changes, reading this list from the page.
+pub const SHAPES: [RowChoice; 4] = [
+    RowChoice {
+        value: "rect",
+        label: "Rectangle",
+        uses: "x y w h",
+    },
+    RowChoice {
+        value: "rounded_end",
+        label: "Rounded end",
+        uses: "x y w h side",
+    },
+    RowChoice {
+        value: "triangle",
+        label: "Triangle",
+        uses: "x y w h side",
+    },
+    RowChoice {
+        value: "circle",
+        label: "Circle",
+        uses: "x y r",
+    },
 ];
+
+/// The box a fixed color uses (a part's color needs no box).
+pub const FIXED_USES: &str = "hex";
 
 /// The side choices for a rounded end or a triangle's point.
 pub const SIDES: [(&str, &str); 4] = [
@@ -270,14 +301,17 @@ impl PieceRow {
         self.is_new && self.label.trim().is_empty()
     }
 
-    /// The shape kind uses a radius rather than a width and height.
-    pub fn is_circle(&self) -> bool {
-        self.shape == "circle"
-    }
-
-    /// The shape kind uses a side.
-    pub fn has_side(&self) -> bool {
-        matches!(self.shape.as_str(), "rounded_end" | "triangle")
+    /// Whether this row's shape and color use `field` ("w", "side", "hex"…),
+    /// per [`SHAPES`] and [`FIXED_USES`]. An unknown shape uses nothing.
+    pub fn uses(&self, field: &str) -> bool {
+        let shape = SHAPES.iter().find(|c| c.value == self.shape);
+        let fill = (self.fill == FIXED).then_some(FIXED_USES);
+        shape
+            .map(|c| c.uses)
+            .into_iter()
+            .chain(fill)
+            .flat_map(str::split_whitespace)
+            .any(|f| f == field)
     }
 }
 
@@ -291,6 +325,18 @@ pub fn rows_for_page(template: &Template, rows: Vec<PieceRow>) -> Vec<PieceRow> 
         .collect();
     shown.push(PieceRow::blank(template));
     shown
+}
+
+/// For each piece `apply_pieces` makes from `rows`, the row it came from.
+/// Removed rows and an unused add row make no piece, so after a removal the
+/// fourth shape drawn may be the fifth row. The editor uses this to jump from
+/// a shape in the drawing to its row.
+pub fn row_of_each_piece(rows: &[PieceRow]) -> Vec<usize> {
+    rows.iter()
+        .enumerate()
+        .filter(|(_, r)| !r.remove && !r.is_unused())
+        .map(|(i, _)| i)
+        .collect()
 }
 
 /// Move a row one place up or down, as asked by an arrow button: `up:3`
@@ -563,10 +609,12 @@ mod tests {
         let t = demo::templates().remove(2); // collar: triangle, circles, fixed holes
         let r = PieceRow::of(&t);
         let triangle = r.iter().find(|r| r.shape == "triangle").unwrap();
-        assert!(triangle.has_side() && !triangle.is_circle());
+        assert!(triangle.uses("side") && triangle.uses("w") && !triangle.uses("r"));
         assert_eq!(triangle.fill, "part:Strap");
         let hole = r.iter().find(|r| r.label == "Hole 1").unwrap();
-        assert!(hole.is_circle());
+        assert!(hole.uses("r") && !hole.uses("w") && !hole.uses("side"));
+        assert!(hole.uses("hex"), "a fixed color uses its color box");
+        assert!(!triangle.uses("hex"));
         assert_eq!((hole.fill.as_str(), hole.hex.as_str()), (FIXED, "#2b2b2b"));
         // A circle's width and height are its diameter, ready for a switch.
         assert_eq!(hole.w, (hole.r.parse::<u32>().unwrap() * 2).to_string());
@@ -679,5 +727,39 @@ mod tests {
             assert!(!move_row(&mut r, request), "{request}");
             assert_eq!(r, before);
         }
+    }
+
+    #[test]
+    fn each_shape_reads_exactly_the_boxes_it_says_it_uses() {
+        // The page greys out boxes by `SHAPES[..].uses`; this keeps that list
+        // honest. A used box with junk is refused, an unused one is ignored.
+        let t = leash();
+        for choice in &SHAPES {
+            for field in ["x", "y", "w", "h", "r", "side"] {
+                let mut row = PieceRow::of(&t).remove(0);
+                row.shape = choice.value.into();
+                match field {
+                    "x" => row.x = "junk".into(),
+                    "y" => row.y = "junk".into(),
+                    "w" => row.w = "junk".into(),
+                    "h" => row.h = "junk".into(),
+                    "r" => row.r = "junk".into(),
+                    _ => row.side = "junk".into(),
+                }
+                let refused = apply_pieces(&t, &[row.clone()]).is_err();
+                assert_eq!(refused, row.uses(field), "{} {field}", choice.value);
+            }
+        }
+    }
+
+    #[test]
+    fn pieces_map_back_to_their_rows() {
+        let t = leash();
+        let mut r = rows_for_page(&t, PieceRow::of(&t));
+        r[1].remove = true;
+        // Rows 0, 2, 3… make pieces; the removed row and the add row don't.
+        let map = row_of_each_piece(&r);
+        assert_eq!(map[..3], [0, 2, 3]);
+        assert_eq!(map.len(), apply_pieces(&t, &r).unwrap().pieces.len());
     }
 }

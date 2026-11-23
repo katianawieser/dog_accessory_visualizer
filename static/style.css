@@ -182,3 +182,12 @@ li.piece.removing { opacity: 0.5; }
   .piece-line label.f.num input { padding-left: 0.3rem; padding-right: 0.1rem; }
   .piece-actions { flex-basis: 100%; justify-content: flex-end; }
 }
+
+/* Live preview (M4c) */
+.shapes-form.live .preview-button { display: none; }
+#live-drawing path[data-piece] { cursor: pointer; }
+#live-drawing path[data-piece]:hover { stroke-width: 2px; vector-effect: non-scaling-stroke; }
+/* The shape of the row being edited. */
+#live-drawing path.picked { stroke: var(--pico-primary); stroke-width: 3px; vector-effect: non-scaling-stroke; }
+@keyframes flash { from { background: var(--pico-primary-focus); } to { background: transparent; } }
+li.piece.flash { animation: flash 1.2s ease-out; }

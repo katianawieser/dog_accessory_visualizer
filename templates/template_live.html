@@ -1,0 +1,33 @@
+{# The editor's right-hand panel (M4c): included by template_edit.html, and
+   sent alone by POST /templates/{id}/shapes/preview for the live preview.
+   Each part has `data-live` and an id; editor.js replaces the parts that a
+   reply contains and keeps the rest, so a reply without a drawing (the form
+   can't be drawn yet) leaves the last drawing in place. #}
+<div id="live-status" data-live aria-live="polite">
+  {% if unsaved %}
+  <p class="unsaved"><strong>Preview: not saved yet.</strong>
+    Press “Save shapes” to keep these changes.</p>
+  {% endif %}
+  {% if !errors.is_empty() %}
+  <article class="form-errors">
+    <strong>Can't draw this yet:</strong>
+    <ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>
+  </article>
+  {% endif %}
+</div>
+{% if let Some(drawing) = drawing %}
+<div id="live-drawing" data-live data-rows="{{ drawing.rows }}">
+  {% let preview = drawing.preview %}
+  {% include "preview.html" %}
+</div>
+<div id="live-problems" data-live>
+  {% if drawing.problems.is_empty() %}
+  <p class="ok">✓ Ready: customers will be able to use this template.</p>
+  {% else %}
+  <article class="problems-box">
+    <header><strong>To fix before customers can use it</strong></header>
+    <ul>{% for p in drawing.problems %}<li>{{ p }}</li>{% endfor %}</ul>
+  </article>
+  {% endif %}
+</div>
+{% endif %}

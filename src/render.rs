@@ -8,7 +8,9 @@
 //! the shape math lives in one testable function, [`path_data`].
 //!
 //! Colorable pieces carry `data-zone="Strap"`; the customer page's small
-//! script (M4) only has to read that attribute to know what was tapped.
+//! script (M5) only has to read that attribute to know what was tapped.
+//! Every piece also carries its position in the template, `data-piece="3"`,
+//! so the maker's editor (M4c) can jump from a shape to its row.
 
 use crate::models::{Design, Fill, Palette, Shape, Side, Template};
 use std::fmt::Write;
@@ -30,7 +32,7 @@ pub fn svg(template: &Template, design: &Design, palettes: &[Palette]) -> String
         h = template.height,
         name = escape(&template.name),
     );
-    for piece in &template.pieces {
+    for (index, piece) in template.pieces.iter().enumerate() {
         let d = path_data(&piece.shape);
         let label = escape(&piece.label);
         match &piece.fill {
@@ -42,7 +44,7 @@ pub fn svg(template: &Template, design: &Design, palettes: &[Palette]) -> String
                 // The tooltip/accessible name reads "Tip: Lilac".
                 let _ = write!(
                     out,
-                    r#"<path class="zone" data-zone="{zone}" d="{d}" fill="{fill}" stroke="{OUTLINE}" stroke-width="1"><title>{label}: {color}</title></path>"#,
+                    r#"<path class="zone" data-piece="{index}" data-zone="{zone}" d="{d}" fill="{fill}" stroke="{OUTLINE}" stroke-width="1"><title>{label}: {color}</title></path>"#,
                     zone = escape(zone),
                     color = escape(color_name),
                 );
@@ -50,7 +52,7 @@ pub fn svg(template: &Template, design: &Design, palettes: &[Palette]) -> String
             Fill::Fixed(hex) => {
                 let _ = write!(
                     out,
-                    r#"<path class="fixed" d="{d}" fill="{hex}" stroke="{OUTLINE}" stroke-width="1"><title>{label}</title></path>"#,
+                    r#"<path class="fixed" data-piece="{index}" d="{d}" fill="{hex}" stroke="{OUTLINE}" stroke-width="1"><title>{label}</title></path>"#,
                 );
             }
         }
@@ -251,7 +253,21 @@ mod tests {
             .filter(|p| matches!(p.fill, Fill::Fixed(_)))
             .count();
         assert_eq!(svg.matches(r#"class="fixed""#).count(), fixed);
-        assert!(!svg.contains(r#"class="fixed" data-zone"#));
+        assert!(!svg.contains(r#"data-zone="" "#));
+        for (i, path) in svg.split("<path ").skip(1).enumerate() {
+            let is_fixed = matches!(template.pieces[i].fill, Fill::Fixed(_));
+            assert_eq!(path.contains("data-zone"), !is_fixed, "piece {i}");
+        }
+    }
+
+    #[test]
+    fn every_piece_is_numbered_in_drawing_order() {
+        let template = &demo::templates()[1];
+        let svg = svg(template, &Design::new(), &demo::palettes());
+        for i in 0..template.pieces.len() {
+            assert_eq!(svg.matches(&format!(r#" data-piece="{i}" "#)).count(), 1);
+        }
+        assert!(!svg.contains(&format!(r#"data-piece="{}""#, template.pieces.len())));
     }
 
     #[test]

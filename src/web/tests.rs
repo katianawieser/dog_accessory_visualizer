@@ -941,3 +941,97 @@ async fn shape_mistakes_are_shown_back_and_nothing_saved() {
     assert!(!reply.html.contains("not saved yet"), "nothing to preview");
     assert_eq!(two_tone(&db).await, t);
 }
+
+// --- Live preview (M4c) ---
+
+#[tokio::test]
+async fn the_live_preview_draws_the_form_without_saving() {
+    let (app, db) = setup().await;
+    let t = two_tone(&db).await;
+    let uri = format!("/templates/{LEASH_TWO_TONE}/shapes/preview");
+
+    // Unchanged: drawn, nothing to say about saving.
+    let reply = post(&app, &uri, &shapes_form(&PieceRow::of(&t), "")).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.html.contains("id=\"live-drawing\""));
+    assert!(reply.html.contains("<svg"));
+    assert!(!reply.html.contains("not saved yet"));
+    assert!(!reply.html.contains("<html"), "just the panel, not a page");
+
+    // Changed: drawn from the form, marked unsaved, with its problems.
+    let mut rows = PieceRow::of(&t);
+    rows[0].x = "4999".into();
+    let reply = post(&app, &uri, &shapes_form(&rows, "")).await;
+    assert!(reply.html.contains("Preview: not saved yet."));
+    assert!(reply.html.contains("goes past the edge of the canvas"));
+    assert_eq!(two_tone(&db).await, t, "nothing saved");
+}
+
+#[tokio::test]
+async fn the_live_preview_keeps_the_last_drawing_while_a_row_is_unfinished() {
+    let (app, db) = setup().await;
+    let t = two_tone(&db).await;
+    let mut rows = PieceRow::of(&t);
+    rows[0].w = String::new(); // emptied, about to type a new width
+    let uri = format!("/templates/{LEASH_TWO_TONE}/shapes/preview");
+    let reply = post(&app, &uri, &shapes_form(&rows, "")).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.html.contains("Can't draw this yet:"));
+    assert!(reply.html.contains("Width must be a whole number"));
+    // No drawing and no problems list: the page keeps the ones it has.
+    assert!(!reply.html.contains("live-drawing"));
+    assert!(!reply.html.contains("live-problems"));
+}
+
+#[tokio::test]
+async fn shapes_in_the_drawing_point_to_their_rows() {
+    let (app, db) = setup().await;
+    let t = two_tone(&db).await;
+    let page = get(&app, &format!("/templates/{LEASH_TWO_TONE}"))
+        .await
+        .html;
+    let all: Vec<String> = (0..t.pieces.len()).map(|i| i.to_string()).collect();
+    assert!(page.contains(&format!("data-rows=\"{}\"", all.join(" "))));
+    assert!(page.contains(r#"data-piece="0""#));
+
+    // With row 1 removed, the second shape drawn is row 2.
+    let mut rows = PieceRow::of(&t);
+    rows[1].remove = true;
+    let uri = format!("/templates/{LEASH_TWO_TONE}/shapes/preview");
+    let reply = post(&app, &uri, &shapes_form(&rows, "")).await;
+    assert!(reply.html.contains("data-rows=\"0 2 3 "));
+}
+
+#[tokio::test]
+async fn the_page_says_which_boxes_each_choice_uses() {
+    let (app, _) = setup().await;
+    let page = get(&app, &format!("/templates/{LEASH_TWO_TONE}"))
+        .await
+        .html;
+    assert!(page.contains(r#"<option value="circle" data-uses="x y r""#));
+    assert!(page.contains(r#"<option value="fixed" data-uses="hex""#));
+    assert!(page.contains(r#"data-field="side""#));
+    assert!(page.contains(r#"<script src="/static/editor.js" defer>"#));
+
+    let reply = get(&app, "/static/editor.js").await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(
+        reply.html.contains("[data-live]"),
+        "the script swaps the live parts"
+    );
+}
+
+#[tokio::test]
+async fn the_live_preview_refuses_other_websites() {
+    let (app, db) = setup().await;
+    let t = two_tone(&db).await;
+    let uri = format!("/templates/{LEASH_TWO_TONE}/shapes/preview");
+    let reply = post_with(
+        &app,
+        &uri,
+        &shapes_form(&PieceRow::of(&t), ""),
+        "cross-site",
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+}
