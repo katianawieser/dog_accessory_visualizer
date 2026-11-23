@@ -121,38 +121,21 @@ button.small { width: auto; padding: 0.25rem 0.7rem; font-size: 0.85rem; }
 .ok { color: var(--pico-ins-color, #15803d); font-weight: 600; }
 .problems-box { border-left: 4px solid var(--viz-limited); }
 .problems-box ul { margin: 0; }
-table.parts input, table.parts select { margin-bottom: 0; }
 .inline-select { display: inline-block; width: auto; margin: 0 0 0 0.4rem; padding-top: 0.3rem; padding-bottom: 0.3rem; }
 .actions form { margin: 0; }
 .actions form button { margin: 0; }
 
 /* Visible only to screen readers. */
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.phone-only { display: none; }
 label.remove { margin: 0; }
 
-/* On a phone, each part row becomes a small card: name and palette side by
-   side, then what uses it and the remove box. */
-@media (max-width: 600px) {
-  table.parts thead { display: none; }
-  table.parts tr {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0.4rem 0.6rem;
-    padding: 0.6rem 0;
-    border-bottom: 1px solid var(--pico-muted-border-color);
-  }
-  table.parts td { display: block; border: 0; padding: 0; }
-  table.parts td.used-by { grid-column: 1 / -1; }
-  .phone-only { display: inline; }
-  .wide-only { display: none; }
-}
 
 /* Shapes (M4b): one row per shape, two lines of small labelled boxes. */
-.unsaved { border-left: 4px solid var(--viz-limited); padding-left: 0.6rem; }
+.unsaved { border-left: 4px solid var(--viz-limited); padding-left: 0.6rem; margin-bottom: 1rem; }
+.unsaved p { margin-bottom: 0.4rem; }
+.unsaved button { width: auto; margin: 0; }
 ol.pieces { list-style: none; padding: 0; margin: 0 0 1rem; }
 ol.pieces li.piece { list-style: none; padding: 0.5rem 0; border-bottom: 1px solid var(--pico-muted-border-color); }
-li.piece.new { background: var(--viz-muted-bg); border-radius: var(--pico-border-radius); }
 li.piece.removing { opacity: 0.5; }
 .piece-line { display: flex; flex-wrap: wrap; gap: 0.3rem 0.5rem; align-items: flex-end; }
 .piece-line + .piece-line { margin-top: 0.3rem; }
@@ -191,3 +174,15 @@ li.piece.removing { opacity: 0.5; }
 #live-drawing path.picked { stroke: var(--pico-primary); stroke-width: 3px; vector-effect: non-scaling-stroke; }
 @keyframes flash { from { background: var(--pico-primary-focus); } to { background: transparent; } }
 li.piece.flash { animation: flash 1.2s ease-out; }
+
+/* Parts: one row each, labelled boxes that wrap (never squeezed thin). */
+ol.part-rows { list-style: none; padding: 0; margin: 0 0 1rem; }
+ol.part-rows li.part-row { list-style: none; display: flex; flex-wrap: wrap; gap: 0.3rem 0.6rem; align-items: flex-end;
+  padding: 0.5rem 0; border-bottom: 1px solid var(--pico-muted-border-color); }
+li.part-row.new { border-bottom: 0; }
+li.part-row label.f { flex: 1 1 9rem; margin: 0; font-size: 0.75rem; color: var(--pico-muted-color); }
+li.part-row input, li.part-row select { margin: 0.1rem 0 0; padding: 0.3rem 0.45rem; height: auto; font-size: 0.9rem; }
+li.part-row select { padding-right: 1.8rem; background-position: center right 0.4rem; }
+.part-info { flex: 1 1 100%; display: flex; justify-content: space-between; gap: 0.6rem; align-items: center; }
+.part-info label.remove { font-size: 0.85rem; white-space: nowrap; }
+.actions { flex-wrap: wrap; }

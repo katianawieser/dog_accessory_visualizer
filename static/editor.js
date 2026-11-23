@@ -12,6 +12,8 @@
 // 3. Click a shape in the drawing to jump to its row; a row being edited
 //    outlines its shape. The server says which row drew each shape
 //    (`data-rows` on the drawing, `data-piece` on each shape).
+// 4. Leaving the page with unsaved shapes asks first. "Unsaved" is the
+//    server's call: its panel shows the "Not saved yet" note.
 "use strict";
 
 (() => {
@@ -99,5 +101,23 @@
     row.classList.remove("flash");
     void row.offsetWidth; // restart the animation
     row.classList.add("flash");
+  });
+  // After "Add a shape" or an arrow, the page comes back at `#piece-N`:
+  // put the cursor in that row, which also outlines its shape.
+  const landed = location.hash.match(/^#piece-(\d+)$/);
+  if (landed) {
+    document.querySelector(`${landed[0]} input[type=text]`)?.focus({ preventScroll: true });
+  }
+
+  // --- 4. Don't lose unsaved shapes --------------------------------------
+
+  let submitting = false;
+  // Any button of the shapes form (Save, Add, an arrow) sends the rows on.
+  form.addEventListener("submit", () => { submitting = true; });
+  window.addEventListener("beforeunload", (event) => {
+    if (!submitting && document.querySelector("#live-status .unsaved")) {
+      event.preventDefault(); // the browser asks "Leave page?"
+      event.returnValue = ""; // the same, for older browsers
+    }
   });
 })();

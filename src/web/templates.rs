@@ -33,8 +33,8 @@ use super::palettes::ChipView;
 use super::{AppError, AppState, render};
 use crate::db::DbError;
 use crate::editing::{
-    FIXED, FIXED_USES, PartRow, PieceRow, SHAPES, SIDES, apply_parts, apply_pieces, move_row,
-    part_fill, pieces_using, row_of_each_piece, rows_for_page,
+    FIXED, FIXED_USES, PartRow, PieceRow, SHAPES, SIDES, add_row, apply_parts, apply_pieces,
+    move_row, part_fill, pieces_using, row_of_each_piece,
 };
 use crate::models::{Design, Palette, Template as Product, TemplateId, same_name};
 use crate::render;
@@ -434,9 +434,7 @@ fn key_options(keys: &[(&str, &str)], chosen: &str) -> Vec<OptionView> {
 }
 
 fn piece_views(template: &Product, rows: Vec<PieceRow>) -> Vec<PieceView> {
-    let rows = rows_for_page(template, rows);
-    // The add row is last; the row above it can't move down into it.
-    let last_shape = rows.len().saturating_sub(2);
+    let last = rows.len().saturating_sub(1);
     rows.into_iter()
         .enumerate()
         .map(|(index, row)| PieceView {
@@ -445,8 +443,8 @@ fn piece_views(template: &Product, rows: Vec<PieceRow>) -> Vec<PieceView> {
             shapes: shape_options(&row.shape),
             sides: key_options(&SIDES, &row.side),
             fills: fill_options(template, &row),
-            can_up: !row.is_new && index > 0,
-            can_down: !row.is_new && index < last_shape,
+            can_up: index > 0,
+            can_down: index < last,
             row,
         })
         .collect()
@@ -698,9 +696,9 @@ pub async fn parts(
 }
 
 /// `POST /templates/{id}/shapes`: the whole shapes table. Only the Save
-/// button (`action=save`, also what Enter presses) saves. Preview
-/// (`action=preview`) and the arrows (`move=up:3`) show the page drawn from
-/// the unsaved rows instead.
+/// buttons (`action=save`, also what Enter presses) save. Preview
+/// (`action=preview`), "Add a shape" (`action=add`) and the arrows
+/// (`move=up:3`) show the page drawn from the unsaved rows instead.
 pub async fn shapes(
     State(state): State<AppState>,
     Path(id): Path<i64>,
@@ -711,7 +709,11 @@ pub async fn shapes(
     let form = FormData::new(pairs);
     let mut rows = form.piece_rows();
     move_row(&mut rows, &form.text("move"));
-    let save = form.text("action") == "save";
+    let action = form.text("action");
+    if action == "add" {
+        add_row(&template, &mut rows);
+    }
+    let save = action == "save";
 
     let (errors, unsaved) = match apply_pieces(&template, &rows) {
         Ok(changed) if save => match state.db.update_template(id, &changed).await {

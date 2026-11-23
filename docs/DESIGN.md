@@ -250,7 +250,8 @@ painful, or jumping from the preview to a row still leaves you hunting.
   nothing to fix. Shrinking the canvas below the shapes is allowed for the
   same reason: it's listed, not refused.
 - `/` now goes to `/templates`; the customer view will get its own address.
-- On a phone, each part row becomes a small card (CSS only).
+- Parts are rows of small labelled boxes that wrap (see "Fixes after
+  first real use"); the first version was a table.
 
 ## The shapes table (M4b)
 
@@ -322,6 +323,40 @@ editor's one script, `static/editor.js`, keeps to it like this:
 - The script is compiled into the binary like the stylesheets and served
   from `/static/editor.js`; no build step, no framework, ~100 lines.
 - The live endpoint is a POST, so the cross-site check covers it too.
+
+## Fixes after first real use (2026-11-23)
+
+Katiana tried the M4 editor on her own data and couldn't add shapes to a
+copied template; her database showed nothing had been saved. Three
+causes, all design rather than crashes:
+
+- **The "add a shape" row was easy to miss and silently ignored.** It was
+  a blank, shaded last row; a row left without a label was skipped (so the
+  untouched blank wouldn't count), which also threw away a half-filled row
+  without a word. *Fix:* an explicit **+ Add a shape** button that appends
+  a complete row ("Shape 10", a 40×40 square in the middle of the canvas,
+  colored by the first part), scrolls to it and puts the cursor there,
+  which outlines it in the drawing. There's no blank row any more, so
+  nothing can be skipped: every row is saved or explained. Like the arrows,
+  adding doesn't save.
+- **The live preview made unsaved changes look saved.** The drawing
+  followed every keystroke, but the only Save was at the bottom of a long
+  form. *Fix:* the "Not saved yet" note beside the drawing has its own Save
+  button (`form="shapes-form"` lets a button outside a form send it), and
+  leaving the page with unsaved shapes asks first (`beforeunload`; the
+  script asks the server's note, it doesn't track changes itself).
+  Firefox's automation turns that prompt off, so the test fires the event
+  by hand and checks the page would ask.
+- **The parts table squeezed its boxes unreadably thin** once it moved
+  into the right column (M4b) on a mid-size or zoomed window; the phone
+  layout only started below 600px of *window* width. *Fix:* parts are now
+  wrapping rows of labelled boxes, like shapes, which fit any column width
+  without a breakpoint. Checked at 1192px and 900px.
+
+Lesson for the process: the request tests and screenshots checked that
+each feature worked, not that a first-time user would find it. Walking
+through a real task ("copy the collar, add a keeper") in the browser would
+have caught both the hidden row and the far-away Save.
 
 ## Respecting other people's work
 

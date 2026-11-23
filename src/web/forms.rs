@@ -48,14 +48,13 @@ impl FormData {
     }
 
     /// The shapes form's rows, numbered the same way (`piece_label_0`, …,
-    /// `piece_count`). `piece_new_{i}` marks the empty "add a shape" row.
+    /// `piece_count`).
     pub fn piece_rows(&self) -> Vec<PieceRow> {
         let count: usize = self.text("piece_count").parse().unwrap_or(0);
         (0..count.min(MAX_ROWS))
             .map(|i| {
                 let field = |name: &str| self.text(&format!("piece_{name}_{i}"));
                 PieceRow {
-                    is_new: self.checked(&format!("piece_new_{i}")),
                     label: field("label"),
                     shape: field("shape"),
                     x: field("x"),
@@ -268,8 +267,7 @@ mod tests {
             ("piece_r_0", "9"),
             ("piece_fill_0", "part:Hardware"),
             ("piece_remove_0", "on"),
-            ("piece_new_1", "1"),
-            ("piece_label_1", ""),
+            ("piece_label_1", "Keeper"),
         ])
         .piece_rows();
         assert_eq!(rows.len(), 2);
@@ -283,8 +281,8 @@ mod tests {
             ),
             ("Clip", "circle", "120", "9")
         );
-        assert!(clip.remove && !clip.is_new && clip.w.is_empty());
-        assert!(rows[1].is_new && !rows[1].remove);
+        assert!(clip.remove && clip.w.is_empty());
+        assert!(!rows[1].remove);
         assert_eq!(
             form(&[("piece_count", "99999999")]).piece_rows().len(),
             MAX_ROWS

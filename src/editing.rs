@@ -128,8 +128,10 @@ pub fn apply_parts(
 // Shapes (M4b)
 // ---------------------------------------------------------------------------
 //
-// One row per shape, in drawing order (later rows on top), plus an empty row
-// to add one. Shapes have no identity of their own (the whole list is saved
+// One row per shape, in drawing order (later rows on top). "Add a shape"
+// appends a ready-made row ([`add_row`]); there's no blank row to fill in,
+// because a half-filled blank row had to be either refused or silently
+// skipped, and skipping it lost a maker's work without a word. Shapes have no identity of their own (the whole list is saved
 // at once, `Repository::update_template`), so a row is just what it shows.
 //
 // Every shape kind shares the same columns. A circle uses X, Y (its center)
@@ -215,8 +217,6 @@ fn side_of(key: &str) -> Option<Side> {
 /// can be shown again without losing anything).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PieceRow {
-    /// The empty "add a shape" row: skipped while its label is empty.
-    pub is_new: bool,
     pub label: String,
     /// A key from [`SHAPES`].
     pub shape: String,
@@ -233,6 +233,9 @@ pub struct PieceRow {
     pub hex: String,
     pub remove: bool,
 }
+
+/// The width and height of a new shape (smaller if the canvas is).
+const NEW_SHAPE_SIZE: u32 = 40;
 
 /// The fixed color offered before the maker picks one: dark grey, like holes.
 const DEFAULT_HEX: &str = "#2b2b2b";
@@ -259,7 +262,6 @@ impl PieceRow {
             Fill::Fixed(hex) => (FIXED.to_string(), hex.to_string()),
         };
         PieceRow {
-            is_new: false,
             label: piece.label.clone(),
             shape: shape.into(),
             x: x.to_string(),
@@ -274,18 +276,21 @@ impl PieceRow {
         }
     }
 
-    /// The empty "add a shape" row: a small square, colored by the first
-    /// part (or a fixed dark grey if there are no parts yet).
-    pub fn blank(template: &Template) -> PieceRow {
+    /// A new shape, for "Add a shape": labelled "Shape {number}", a square
+    /// in the middle of the canvas (where it's easy to see), colored by the
+    /// first part (or a fixed dark grey if there are no parts yet).
+    pub fn new_shape(template: &Template, number: usize) -> PieceRow {
+        let side = NEW_SHAPE_SIZE.min(template.width).min(template.height);
+        let x = template.width.saturating_sub(side) / 2;
+        let y = template.height.saturating_sub(side) / 2;
         PieceRow {
-            is_new: true,
-            label: String::new(),
+            label: format!("Shape {number}"),
             shape: "rect".into(),
-            x: "0".into(),
-            y: "0".into(),
-            w: "40".into(),
-            h: "40".into(),
-            r: "20".into(),
+            x: x.to_string(),
+            y: y.to_string(),
+            w: side.to_string(),
+            h: side.to_string(),
+            r: (side / 2).to_string(),
             side: "bottom".into(),
             fill: template
                 .zones
@@ -294,11 +299,6 @@ impl PieceRow {
             hex: DEFAULT_HEX.into(),
             remove: false,
         }
-    }
-
-    /// The empty add row that hasn't been filled in.
-    fn is_unused(&self) -> bool {
-        self.is_new && self.label.trim().is_empty()
     }
 
     /// Whether this row's shape and color use `field` ("w", "side", "hex"…),
@@ -315,33 +315,27 @@ impl PieceRow {
     }
 }
 
-/// The rows to show again after a form: as typed, minus an unused add row,
-/// with every filled-in row now an ordinary one, and a fresh add row last.
-pub fn rows_for_page(template: &Template, rows: Vec<PieceRow>) -> Vec<PieceRow> {
-    let mut shown: Vec<PieceRow> = rows
-        .into_iter()
-        .filter(|r| !r.is_unused())
-        .map(|r| PieceRow { is_new: false, ..r })
-        .collect();
-    shown.push(PieceRow::blank(template));
-    shown
+/// Append a new shape (see [`PieceRow::new_shape`]); returns its row index.
+pub fn add_row(template: &Template, rows: &mut Vec<PieceRow>) -> usize {
+    rows.push(PieceRow::new_shape(template, rows.len() + 1));
+    rows.len() - 1
 }
 
 /// For each piece `apply_pieces` makes from `rows`, the row it came from.
-/// Removed rows and an unused add row make no piece, so after a removal the
+/// Removed rows make no piece, so after a removal the
 /// fourth shape drawn may be the fifth row. The editor uses this to jump from
 /// a shape in the drawing to its row.
 pub fn row_of_each_piece(rows: &[PieceRow]) -> Vec<usize> {
     rows.iter()
         .enumerate()
-        .filter(|(_, r)| !r.remove && !r.is_unused())
+        .filter(|(_, r)| !r.remove)
         .map(|(i, _)| i)
         .collect()
 }
 
 /// Move a row one place up or down, as asked by an arrow button: `up:3`
-/// or `down:3` (row index). Returns whether anything moved. The add row
-/// stays last, and asking to move past either end does nothing.
+/// or `down:3` (row index). Returns whether anything moved. Asking to move
+/// past either end does nothing.
 pub fn move_row(rows: &mut [PieceRow], request: &str) -> bool {
     let Some((direction, index)) = request.split_once(':') else {
         return false;
@@ -355,12 +349,7 @@ pub fn move_row(rows: &mut [PieceRow], request: &str) -> bool {
         _ => None,
     };
     match other {
-        Some(other)
-            if index < rows.len()
-                && other < rows.len()
-                && !rows[index].is_new
-                && !rows[other].is_new =>
-        {
+        Some(other) if index < rows.len() && other < rows.len() => {
             rows.swap(index, other);
             true
         }
@@ -380,7 +369,7 @@ pub fn apply_pieces(template: &Template, rows: &[PieceRow]) -> Result<Template, 
     let mut pieces = Vec::new();
 
     for (index, row) in rows.iter().enumerate() {
-        if row.remove || row.is_unused() {
+        if row.remove {
             continue;
         }
         let label = row.label.trim();
@@ -623,15 +612,15 @@ mod tests {
     #[test]
     fn editing_adding_and_removing_shapes() {
         let t = leash();
-        let mut r = rows_for_page(&t, PieceRow::of(&t));
+        let mut r = PieceRow::of(&t);
         let count = t.pieces.len();
         r[0].remove = true; // the clip
         r[1].shape = "circle".into(); // the swivel becomes a circle…
         r[1].r = "9".into();
         r[1].fill = part_fill("hardware"); // …colored by Hardware (any case)
-        let new = r.last_mut().unwrap(); // the add row
-        new.label = "Keeper".into();
-        new.y = "300".into();
+        let added = add_row(&t, &mut r);
+        r[added].label = "Keeper".into();
+        r[added].y = "300".into();
 
         let changed = apply_pieces(&t, &r).unwrap();
         assert_eq!(changed.pieces.len(), count); // one gone, one added
@@ -645,7 +634,7 @@ mod tests {
         assert_eq!(
             keeper.shape,
             Shape::Rect {
-                x: 0,
+                x: 100, // centred on the 240-wide canvas
                 y: 300,
                 w: 40,
                 h: 40
@@ -655,11 +644,39 @@ mod tests {
     }
 
     #[test]
-    fn an_untouched_add_row_is_ignored() {
-        let t = leash();
-        let r = rows_for_page(&t, PieceRow::of(&t));
-        assert!(r.last().unwrap().is_new);
-        assert_eq!(apply_pieces(&t, &r), Ok(t));
+    fn a_new_shape_is_ready_to_save_and_easy_to_see() {
+        let t = leash(); // 240 × 640, 7 shapes
+        let mut r = PieceRow::of(&t);
+        assert_eq!(add_row(&t, &mut r), 7);
+        assert_eq!(r[7].label, "Shape 8");
+        let changed = apply_pieces(&t, &r).unwrap();
+        let new = changed.pieces.last().unwrap();
+        // In the middle of the canvas, not hidden in a corner.
+        assert_eq!(
+            new.shape,
+            Shape::Rect {
+                x: 100,
+                y: 300,
+                w: 40,
+                h: 40
+            }
+        );
+        assert_eq!(new.fill, Fill::Zone("Strap".into()));
+
+        // A tiny canvas gets a smaller square; no parts → a fixed color.
+        let tiny = Template {
+            width: 10,
+            height: 30,
+            zones: vec![],
+            pieces: vec![],
+            ..t
+        };
+        let row = PieceRow::new_shape(&tiny, 1);
+        assert_eq!(
+            (row.x.as_str(), row.y.as_str(), row.w.as_str()),
+            ("0", "10", "10")
+        );
+        assert_eq!(row.fill, FIXED);
     }
 
     #[test]
@@ -703,10 +720,10 @@ mod tests {
     }
 
     #[test]
-    fn rows_move_up_and_down_but_the_add_row_stays_last() {
+    fn rows_move_up_and_down_but_not_past_the_ends() {
         let t = leash();
-        let mut r = rows_for_page(&t, PieceRow::of(&t));
-        let last = r.len() - 1; // the add row
+        let mut r = PieceRow::of(&t);
+        let last = r.len() - 1;
         let labels = |r: &[PieceRow]| r.iter().map(|r| r.label.clone()).collect::<Vec<_>>();
 
         assert!(move_row(&mut r, "down:0"));
@@ -716,8 +733,8 @@ mod tests {
 
         for request in [
             "up:0",
-            &format!("down:{}", last - 1),
-            &format!("up:{last}"),
+            &format!("down:{last}"),
+            &format!("up:{}", last + 1),
             "up:99",
             "sideways:1",
             "up",
@@ -755,9 +772,9 @@ mod tests {
     #[test]
     fn pieces_map_back_to_their_rows() {
         let t = leash();
-        let mut r = rows_for_page(&t, PieceRow::of(&t));
+        let mut r = PieceRow::of(&t);
         r[1].remove = true;
-        // Rows 0, 2, 3… make pieces; the removed row and the add row don't.
+        // Rows 0, 2, 3… make pieces; the removed row doesn't.
         let map = row_of_each_piece(&r);
         assert_eq!(map[..3], [0, 2, 3]);
         assert_eq!(map.len(), apply_pieces(&t, &r).unwrap().pieces.len());

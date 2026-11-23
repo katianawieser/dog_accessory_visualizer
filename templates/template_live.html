@@ -5,8 +5,12 @@
    can't be drawn yet) leaves the last drawing in place. #}
 <div id="live-status" data-live aria-live="polite">
   {% if unsaved %}
-  <p class="unsaved"><strong>Preview: not saved yet.</strong>
-    Press “Save shapes” to keep these changes.</p>
+  <div class="unsaved">
+    <p><strong>Not saved yet.</strong> The drawing shows your changes to the
+      shapes; save them to keep them.</p>
+    {# `form=` makes this button send the shapes form from out here. #}
+    <button type="submit" form="shapes-form" name="action" value="save" class="small">Save shapes</button>
+  </div>
   {% endif %}
   {% if !errors.is_empty() %}
   <article class="form-errors">

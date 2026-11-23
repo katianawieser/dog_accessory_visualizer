@@ -33,7 +33,7 @@ design file. Here instead:
   photos), and where that broke down.
 
 **Built with** Rust · Axum · SQLite (sqlx, migrations) · Askama
-server-rendered templates · Pico CSS · the `image` crate. 132 tests. Design decisions and
+server-rendered templates · Pico CSS · the `image` crate. 133 tests. Design decisions and
 trade-offs: **[docs/DESIGN.md](docs/DESIGN.md)**.
 
 ## Quick start
@@ -62,11 +62,14 @@ over, stop the app and delete `visualizer.db*` and `photos/`.
   palette it offers. Renaming a part renames it on its shapes; a part that
   shapes still use can't be removed. Then the **shapes**: one row each
   (label, shape, position and size, side, color = a part or a fixed color),
-  drawn in order, later rows on top. Add a shape in the last row, tick
+  drawn in order, later rows on top. **+ Add a shape** adds a ready
+  row (a square in the middle of the canvas), tick
   Remove, or move rows with ↑/↓. The drawing **follows as you type**
   (without JavaScript, a Preview button does the same); click a shape in
   the drawing to jump to its row, and the row you're editing outlines its
-  shape. Nothing is saved until **Save shapes** (or Enter). Templates with
+  shape. Nothing is saved until **Save shapes** (or Enter); while there are
+  unsaved changes, a Save button sits next to the drawing, and leaving the
+  page asks first. Templates with
   problems still save, as drafts. On wide screens the drawing stays in
   view while you scroll. Duplicate or delete from the bottom of the page.
 - **Colors**: palettes and their colors. Add a palette, then add colors with

@@ -194,6 +194,18 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   **Checked in headless Firefox** (`ff/m4c.py`): live redraw, greying,
   click → row, Save; note WebDriver ElementClear fires no `input` event, use
   Backspace keys to test emptying a box.
+- **Fixes after Katiana's first real use (2026-11-23):** she couldn't add
+  shapes to a copied template (nothing saved) and the parts table was
+  squeezed unreadable. Now: no blank add row (`is_new`, `rows_for_page`,
+  `blank` removed); `action=add` → `editing::add_row` / `PieceRow::
+  new_shape(template, n)` ("Shape N", 40×40 centred, first part), page
+  returns at `#piece-N` and editor.js focuses that row (outlines it);
+  Save button inside the "Not saved yet" note (`form="shapes-form"`);
+  `beforeunload` asks when `#live-status .unsaved` exists (Firefox
+  automation forces `dom.disable_beforeunload`; test by dispatching the
+  event). Parts are wrapping labelled rows (`ol.part-rows`), no table.
+  133 tests. Lesson: walk through a real task in the browser, not just
+  per-feature checks.
 
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking

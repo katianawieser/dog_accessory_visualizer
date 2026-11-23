@@ -10,7 +10,7 @@ use tower::ServiceExt;
 use super::{AppState, router};
 use crate::db::Repository;
 use crate::demo;
-use crate::editing::{FIXED, PieceRow, rows_for_page};
+use crate::editing::{FIXED, PieceRow, add_row};
 use crate::models::{Availability, Fill, PaletteId, SwatchId, Template as Product, TemplateId};
 use crate::photos::PhotoStore;
 use tempfile::TempDir;
@@ -817,9 +817,6 @@ fn shapes_form(rows: &[PieceRow], extra: &str) -> String {
         ] {
             form += &format!("&piece_{name}_{i}={}", encode(value));
         }
-        if r.is_new {
-            form += &format!("&piece_new_{i}=1");
-        }
         if r.remove {
             form += &format!("&piece_remove_{i}=on");
         }
@@ -847,10 +844,9 @@ async fn the_editor_shows_every_shape_as_a_row() {
             piece.label
         )));
     }
-    // Plus the add row, and the count covers it.
     let n = t.pieces.len();
-    assert!(page.contains(&format!("name=\"piece_new_{n}\"")));
-    assert!(page.contains(&format!("name=\"piece_count\" value=\"{}\"", n + 1)));
+    assert!(page.contains(&format!("name=\"piece_count\" value=\"{n}\"")));
+    assert!(page.contains("+ Add a shape"));
     // The first can't move up, the last can't move down.
     assert!(!page.contains("value=\"up:0\""));
     assert!(page.contains("value=\"down:0\""));
@@ -861,13 +857,12 @@ async fn the_editor_shows_every_shape_as_a_row() {
 async fn saving_shapes() {
     let (app, db) = setup().await;
     let t = two_tone(&db).await;
-    let mut rows = rows_for_page(&t, PieceRow::of(&t));
+    let mut rows = PieceRow::of(&t);
     rows[0].remove = true; // the clip
     rows[1].fill = FIXED.into(); // the swivel: fixed red
     rows[1].hex = "#CC0000".into();
-    let new = rows.last_mut().unwrap();
-    new.label = "Keeper".into();
-    new.y = "300".into();
+    let added = add_row(&t, &mut rows);
+    rows[added].label = "Keeper".into();
 
     let uri = format!("/templates/{LEASH_TWO_TONE}/shapes");
     let reply = post(&app, &uri, &shapes_form(&rows, "&action=save")).await;
@@ -896,7 +891,7 @@ async fn preview_and_moves_show_changes_without_saving() {
     rows[0].x = "4999".into();
     let reply = post(&app, &uri, &shapes_form(&rows, "&action=preview")).await;
     assert_eq!(reply.status, StatusCode::OK);
-    assert!(reply.html.contains("Preview: not saved yet."));
+    assert!(reply.html.contains("Not saved yet."));
     assert!(reply.html.contains("goes past the edge of the canvas"));
     assert!(reply.html.contains("value=\"4999\""), "kept as typed");
     assert_eq!(two_tone(&db).await, t, "nothing saved");
@@ -911,7 +906,7 @@ async fn preview_and_moves_show_changes_without_saving() {
             .contains("name=\"piece_label_0\" value=\"Swivel\"")
     );
     assert!(reply.html.contains("name=\"piece_label_1\" value=\"Clip\""));
-    assert!(reply.html.contains("Preview: not saved yet."));
+    assert!(reply.html.contains("Not saved yet."));
     assert_eq!(two_tone(&db).await, t, "nothing saved");
 
     // A plain page view isn't marked unsaved.
@@ -962,7 +957,7 @@ async fn the_live_preview_draws_the_form_without_saving() {
     let mut rows = PieceRow::of(&t);
     rows[0].x = "4999".into();
     let reply = post(&app, &uri, &shapes_form(&rows, "")).await;
-    assert!(reply.html.contains("Preview: not saved yet."));
+    assert!(reply.html.contains("Not saved yet."));
     assert!(reply.html.contains("goes past the edge of the canvas"));
     assert_eq!(two_tone(&db).await, t, "nothing saved");
 }
@@ -1034,4 +1029,53 @@ async fn the_live_preview_refuses_other_websites() {
     )
     .await;
     assert_eq!(reply.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn adding_a_shape_shows_a_ready_row_then_save_keeps_it() {
+    // What went wrong in real use: a copied template, shapes added, nothing
+    // saved. Now "Add a shape" gives a labelled row (unsaved, said so), and
+    // saving the form as it comes back keeps it.
+    let (app, db) = setup().await;
+    let reply = post(
+        &app,
+        "/templates",
+        "name=My+collar&start=copy&copy_of=3&strap_palette=Biothane&hardware_palette=Hardware+finish&width=240&height=640",
+    )
+    .await;
+    let page_uri = reply.location.unwrap();
+    let id: i64 = page_uri.rsplit('/').next().unwrap().parse().unwrap();
+    let copy = db.get_template(TemplateId(id)).await.unwrap().item;
+    let n = copy.pieces.len();
+
+    let uri = format!("{page_uri}/shapes");
+    let reply = post(
+        &app,
+        &uri,
+        &shapes_form(&PieceRow::of(&copy), "&action=add"),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let label = format!("Shape {}", n + 1);
+    assert!(
+        reply
+            .html
+            .contains(&format!("name=\"piece_label_{n}\" value=\"{label}\""))
+    );
+    assert!(reply.html.contains("Not saved yet."));
+    assert!(
+        reply
+            .html
+            .contains(r#"form="shapes-form" name="action" value="save""#)
+    );
+    assert_eq!(db.get_template(TemplateId(id)).await.unwrap().item, copy);
+
+    let mut rows = PieceRow::of(&copy);
+    add_row(&copy, &mut rows);
+    rows[n].label = "Nameplate".into();
+    let reply = post(&app, &uri, &shapes_form(&rows, "&action=save")).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let saved = db.get_template(TemplateId(id)).await.unwrap().item;
+    assert_eq!(saved.pieces.len(), n + 1);
+    assert_eq!(saved.pieces[n].label, "Nameplate");
 }
