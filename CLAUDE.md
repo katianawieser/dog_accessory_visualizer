@@ -144,7 +144,9 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   customers (M5) only see templates with no problems. Split: M4a template
   pages + parts (zones), M4b pieces table + Preview button, M4c live preview
   JS (check in Firefox) + helpers (e.g. click a shape → its row). Check in
-  after each.
+  after each. Long-form trade-off: Katiana chose "build the long form,
+  refine later"; reasoning, cheap M4b measures and revisit triggers are in
+  DESIGN.md "Template editor: one form for all pieces".
 
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking

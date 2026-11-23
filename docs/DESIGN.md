@@ -201,6 +201,33 @@ color can be taken from it.
 - Tested end to end in headless Firefox: a real HEIC photo through the real
   form, converted by `sips`, colors found, one clicked.
 
+## Template editor: one form for all pieces (planned for M4)
+
+**Decision: every piece of a template is a row in one table, saved
+together.** It's the shape of the data (a template is saved whole, see
+"Storage"), the whole template is visible at once to compare positions,
+and the live preview (M4c) can redraw from the one form.
+
+**Trade-off: a big template becomes a long form.** Real products so far have
+6–9 pieces (about one screen); a layered three-tone collar might reach ~15.
+
+*Alternative considered:* edit one piece at a time, each on its own page or
+saved on its own. Shorter screens, but every piece would need its own save,
+which needs stable piece ids, which means replacing the simple "saving a
+template replaces its zones and pieces" storage from M2. A storage redesign
+for a problem not yet seen.
+
+**Decided (2026-11-23): build the long form, refine only if it hurts.**
+Cheap measures come with M4b anyway: clear row labels ("Tip overlay ·
+rounded end"), narrow number inputs, and the preview beside the table on
+wide screens. If it does get long, the fixes stay in the page, with no
+storage changes: fold rows into groups by part ("Strap: 2 pieces"), keep the
+preview pinned while scrolling, click a shape in the preview to jump to its
+row (planned for M4c).
+
+**Revisit when:** a template passes ~20 pieces, editing on a phone is
+painful, or jumping from the preview to a row still leaves you hunting.
+
 ## Respecting other people's work
 
 The app was inspired by one company's tool, but the repo contains no
