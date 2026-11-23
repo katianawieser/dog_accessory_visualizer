@@ -223,6 +223,7 @@ struct PieceRow {
     /// The zone's name (from a join), or NULL for a fixed color.
     zone: Option<String>,
     fixed_hex: Option<String>,
+    ring: Option<i64>,
 }
 
 impl PieceRow {
@@ -256,6 +257,20 @@ impl PieceRow {
                 cy: y,
                 r: size(self.r, "r")?,
             },
+            "rounded_rect" => Shape::RoundedRect {
+                x,
+                y,
+                w: size(self.w, "w")?,
+                h: size(self.h, "h")?,
+                r: size(self.r, "r")?,
+            },
+            "clipped" => Shape::Clipped {
+                x,
+                y,
+                w: size(self.w, "w")?,
+                h: size(self.h, "h")?,
+                cut: size(self.r, "r")?,
+            },
             other => return Err(DbError::Corrupt(format!("unknown shape {other:?}"))),
         };
         let fill = match (self.zone, self.fixed_hex) {
@@ -271,6 +286,7 @@ impl PieceRow {
             label: self.label,
             shape,
             fill,
+            ring: self.ring.map(coord).transpose()?,
         })
     }
 }
@@ -309,6 +325,14 @@ impl ShapeColumns {
                 h: None,
                 r: Some(r),
                 side: None,
+            },
+            Shape::RoundedRect { x, y, w, h, r } => ShapeColumns {
+                r: Some(r),
+                ..boxed("rounded_rect", x, y, w, h, None)
+            },
+            Shape::Clipped { x, y, w, h, cut } => ShapeColumns {
+                r: Some(cut),
+                ..boxed("clipped", x, y, w, h, None)
             },
         }
     }
@@ -748,7 +772,7 @@ impl Repository {
         // LEFT JOIN: fixed-color pieces have no zone, and must still come back.
         let pieces: Vec<PieceRow> = sqlx::query_as(
             "SELECT pc.template_id, pc.label, pc.shape, pc.x, pc.y, pc.w, pc.h, pc.r,
-                    pc.side, z.name AS zone, pc.fixed_hex
+                    pc.side, z.name AS zone, pc.fixed_hex, pc.ring
              FROM pieces pc LEFT JOIN zones z ON z.id = pc.zone_id
              WHERE ?1 IS NULL OR pc.template_id = ?1
              ORDER BY pc.template_id, pc.position",
@@ -937,8 +961,8 @@ async fn insert_parts(
         let c = ShapeColumns::of(&piece.shape);
         sqlx::query(
             "INSERT INTO pieces
-                 (template_id, position, label, shape, x, y, w, h, r, side, zone_id, fixed_hex)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 (template_id, position, label, shape, x, y, w, h, r, side, zone_id, fixed_hex, ring)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(template_id)
         .bind(position as i64)
@@ -952,6 +976,7 @@ async fn insert_parts(
         .bind(c.side)
         .bind(zone_id)
         .bind(fixed_hex)
+        .bind(piece.ring)
         .execute(&mut *tx)
         .await?;
     }
@@ -1019,6 +1044,52 @@ mod tests {
         expected.sort_by(|a, b| a.name.cmp(&b.name));
         // Every shape kind, side, zone fill and fixed fill survives the round trip.
         assert_eq!(items(db.list_templates().await.unwrap()), expected);
+    }
+
+    #[tokio::test]
+    async fn new_shapes_and_rings_come_back_exactly() {
+        let db = seeded().await;
+        let saved = template_named(&db, "Collar: two tone").await;
+        let mut t = saved.item.clone();
+        let hardware = Fill::Zone("Hardware".into());
+        t.pieces.push(Piece::new(
+            "Nameplate",
+            Shape::RoundedRect {
+                x: 300,
+                y: 64,
+                w: 60,
+                h: 32,
+                r: 6,
+            },
+            Fill::Fixed(Hex::parse("#d9d2c5").unwrap()),
+        ));
+        t.pieces.push(Piece::new(
+            "Fi keeper",
+            Shape::Clipped {
+                x: 380,
+                y: 58,
+                w: 50,
+                h: 44,
+                cut: 8,
+            },
+            Fill::Zone("Keeper".into()),
+        ));
+        t.pieces.push(
+            Piece::new(
+                "D-ring",
+                Shape::RoundedEnd {
+                    x: 250,
+                    y: 50,
+                    w: 24,
+                    h: 60,
+                    end: Side::Right,
+                },
+                hardware,
+            )
+            .ring(5),
+        );
+        db.update_template(saved.id, &t).await.unwrap();
+        assert_eq!(db.get_template(saved.id).await.unwrap().item, t);
     }
 
     #[tokio::test]
@@ -1300,6 +1371,12 @@ mod tests {
         // Each shape fills exactly its own columns.
         assert!(refused("INSERT INTO pieces (template_id, position, shape, x, y, w, r, fixed_hex) VALUES (1, 99, 'circle', 5, 5, 3, 3, '#000000')").await);
         assert!(refused("INSERT INTO pieces (template_id, position, shape, x, y, w, h, fixed_hex) VALUES (1, 99, 'triangle', 0, 0, 1, 1, '#000000')").await);
+        // Rounded rectangles and clipped corners need their corner size (M4e);
+        // a ring is never 0 thick.
+        assert!(refused("INSERT INTO pieces (template_id, position, shape, x, y, w, h, fixed_hex) VALUES (1, 99, 'rounded_rect', 0, 0, 9, 9, '#000000')").await);
+        assert!(refused("INSERT INTO pieces (template_id, position, shape, x, y, w, h, side, r, fixed_hex) VALUES (1, 99, 'clipped', 0, 0, 9, 9, 'top', 2, '#000000')").await);
+        assert!(refused("INSERT INTO pieces (template_id, position, shape, x, y, w, h, fixed_hex, ring) VALUES (1, 99, 'rect', 0, 0, 9, 9, '#000000', 0)").await);
+        assert!(!refused("INSERT INTO pieces (template_id, position, shape, x, y, w, h, r, fixed_hex, ring) VALUES (1, 98, 'clipped', 0, 0, 9, 9, 2, '#000000', 3)").await);
 
         // A piece can't borrow a zone from another template (two-column FK).
         let other_templates_zone: i64 = sqlx::query_scalar(

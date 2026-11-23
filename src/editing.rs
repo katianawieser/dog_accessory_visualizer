@@ -152,7 +152,7 @@ pub struct RowChoice {
 /// exactly these (a test checks),
 /// the page greys out the others, and the editor script (M4c) re-greys them
 /// when the shape changes, reading this list from the page.
-pub const SHAPES: [RowChoice; 4] = [
+pub const SHAPES: [RowChoice; 6] = [
     RowChoice {
         value: "rect",
         label: "Rectangle",
@@ -172,6 +172,17 @@ pub const SHAPES: [RowChoice; 4] = [
         value: "circle",
         label: "Circle",
         uses: "x y r",
+    },
+    // The Radius box is the corner radius, or how far the corners are cut.
+    RowChoice {
+        value: "rounded_rect",
+        label: "Rounded rectangle",
+        uses: "x y w h r",
+    },
+    RowChoice {
+        value: "clipped",
+        label: "Clipped corners",
+        uses: "x y w h r",
     },
 ];
 
@@ -231,6 +242,8 @@ pub struct PieceRow {
     pub fill: String,
     /// The fixed color (`#rrggbb`), used when `fill` is [`FIXED`].
     pub hex: String,
+    /// Ring thickness: empty for a filled shape (M4e).
+    pub ring: String,
     pub remove: bool,
 }
 
@@ -256,6 +269,8 @@ impl PieceRow {
                 ("triangle", x, y, w, h, w.min(h) / 2, points)
             }
             Shape::Circle { cx, cy, r } => ("circle", cx, cy, r * 2, r * 2, r, Side::Bottom),
+            Shape::RoundedRect { x, y, w, h, r } => ("rounded_rect", x, y, w, h, r, Side::Bottom),
+            Shape::Clipped { x, y, w, h, cut } => ("clipped", x, y, w, h, cut, Side::Bottom),
         };
         let (fill, hex) = match &piece.fill {
             Fill::Zone(zone) => (part_fill(zone), DEFAULT_HEX.to_string()),
@@ -272,6 +287,7 @@ impl PieceRow {
             side: side_key(side).into(),
             fill,
             hex,
+            ring: piece.ring.map(|t| t.to_string()).unwrap_or_default(),
             remove: false,
         }
     }
@@ -297,6 +313,7 @@ impl PieceRow {
                 .first()
                 .map_or_else(|| FIXED.to_string(), |z| part_fill(&z.name)),
             hex: DEFAULT_HEX.into(),
+            ring: String::new(),
             remove: false,
         }
     }
@@ -427,10 +444,24 @@ pub fn apply_pieces(template: &Template, rows: &[PieceRow]) -> Result<Template, 
                 cy: y,
                 r: number_box(&row.r, "Radius"),
             }),
-            kind @ ("rect" | "rounded_end" | "triangle") => {
+            kind @ ("rect" | "rounded_end" | "triangle" | "rounded_rect" | "clipped") => {
                 let (w, h) = (number_box(&row.w, "Width"), number_box(&row.h, "Height"));
                 match (kind, side_of(&row.side)) {
                     ("rect", _) => Some(Shape::Rect { x, y, w, h }),
+                    ("rounded_rect", _) => Some(Shape::RoundedRect {
+                        x,
+                        y,
+                        w,
+                        h,
+                        r: number_box(&row.r, "Radius"),
+                    }),
+                    ("clipped", _) => Some(Shape::Clipped {
+                        x,
+                        y,
+                        w,
+                        h,
+                        cut: number_box(&row.r, "Radius"),
+                    }),
                     ("rounded_end", Some(end)) => Some(Shape::RoundedEnd { x, y, w, h, end }),
                     ("triangle", Some(points)) => Some(Shape::Triangle { x, y, w, h, points }),
                     _ => {
@@ -468,11 +499,26 @@ pub fn apply_pieces(template: &Template, rows: &[PieceRow]) -> Result<Template, 
             None
         };
 
+        // Empty: filled. Otherwise a ring this thick.
+        let ring = match row.ring.trim() {
+            "" => None,
+            text => match text.parse::<u32>() {
+                Ok(t) if (1..=MAX_SIZE).contains(&t) => Some(t),
+                _ => {
+                    problems.push(format!(
+                        "{which}: Ring must be empty (a filled shape) or a whole number from 1 to {MAX_SIZE}."
+                    ));
+                    None
+                }
+            },
+        };
+
         if let (Some(shape), Some(fill), true) = (shape, fill, problems.len() == before) {
             pieces.push(Piece {
                 label: label.to_string(),
                 shape,
                 fill,
+                ring,
             });
         }
     }

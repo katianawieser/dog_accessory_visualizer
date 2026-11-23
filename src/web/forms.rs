@@ -65,6 +65,7 @@ impl FormData {
                     side: field("side"),
                     fill: field("fill"),
                     hex: field("hex"),
+                    ring: field("ring"),
                     remove: self.checked(&format!("piece_remove_{i}")),
                 }
             })

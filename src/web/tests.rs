@@ -814,6 +814,7 @@ fn shapes_form(rows: &[PieceRow], extra: &str) -> String {
             ("side", &r.side),
             ("fill", &r.fill),
             ("hex", &r.hex),
+            ("ring", &r.ring),
         ] {
             form += &format!("&piece_{name}_{i}={}", encode(value));
         }

@@ -122,11 +122,7 @@ fn fixed(hex: &str) -> Fill {
 }
 
 fn piece(label: &str, shape: Shape, fill: Fill) -> Piece {
-    Piece {
-        label: label.to_string(),
-        shape,
-        fill,
-    }
+    Piece::new(label, shape, fill)
 }
 
 /// The clip end of a leash, drawn vertically: a snap clip and swivel above a

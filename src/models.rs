@@ -193,6 +193,26 @@ pub enum Shape {
     },
     /// A circle: rivets, snaps, grommets.
     Circle { cx: u32, cy: u32, r: u32 },
+    /// A rectangle with rounded corners of radius `r`: a nameplate, a
+    /// strapkeeper loop, a buckle frame (M4e). A radius over half the
+    /// shorter side is drawn as half of it (fully rounded ends).
+    RoundedRect {
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+        r: u32,
+    },
+    /// A rectangle with its four corners cut off at 45°, `cut` long: the
+    /// keepers that hold a Fi tracker, clipped nameplates (M4e). A cut over
+    /// half the shorter side is drawn as half of it.
+    Clipped {
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+        cut: u32,
+    },
 }
 
 impl Shape {
@@ -201,7 +221,9 @@ impl Shape {
         match *self {
             Shape::Rect { x, y, w, h }
             | Shape::RoundedEnd { x, y, w, h, .. }
-            | Shape::Triangle { x, y, w, h, .. } => (x, y, x + w, y + h),
+            | Shape::Triangle { x, y, w, h, .. }
+            | Shape::RoundedRect { x, y, w, h, .. }
+            | Shape::Clipped { x, y, w, h, .. } => (x, y, x + w, y + h),
             // saturating_sub: a circle poking past the top/left edge would
             // otherwise underflow; `fits_in` still catches it below.
             Shape::Circle { cx, cy, r } => {
@@ -214,7 +236,9 @@ impl Shape {
         match *self {
             Shape::Rect { w, h, .. }
             | Shape::RoundedEnd { w, h, .. }
-            | Shape::Triangle { w, h, .. } => w == 0 || h == 0,
+            | Shape::Triangle { w, h, .. }
+            | Shape::RoundedRect { w, h, .. }
+            | Shape::Clipped { w, h, .. } => w == 0 || h == 0,
             Shape::Circle { r, .. } => r == 0,
         }
     }
@@ -258,6 +282,30 @@ pub struct Piece {
     pub label: String,
     pub shape: Shape,
     pub fill: Fill,
+    /// Drawn as a ring (only its outline, this thick, in its color) rather
+    /// than filled: a D-ring, a buckle frame, an O-ring (M4e). None = filled.
+    /// Never `Some(0)`: the editor and the database refuse it.
+    pub ring: Option<u32>,
+}
+
+impl Piece {
+    /// A filled piece.
+    pub fn new(label: &str, shape: Shape, fill: Fill) -> Piece {
+        Piece {
+            label: label.to_string(),
+            shape,
+            fill,
+            ring: None,
+        }
+    }
+
+    /// The same piece drawn as a ring `thickness` thick.
+    pub fn ring(self, thickness: u32) -> Piece {
+        Piece {
+            ring: Some(thickness),
+            ..self
+        }
+    }
 }
 
 /// A part of the product the customer colors, like "Strap" or "Tip", and
@@ -595,6 +643,7 @@ mod tests {
                         h: 300,
                     },
                     fill: Fill::Zone("Strap".into()),
+                    ring: None,
                 },
                 Piece {
                     label: "Tip".into(),
@@ -606,6 +655,7 @@ mod tests {
                         end: Side::Bottom,
                     },
                     fill: Fill::Zone("tip".into()), // case doesn't matter
+                    ring: None,
                 },
                 Piece {
                     label: "Hole".into(),
@@ -615,6 +665,7 @@ mod tests {
                         r: 4,
                     },
                     fill: Fill::Fixed(hex("#2b2b2b")),
+                    ring: None,
                 },
             ],
         }
@@ -709,6 +760,7 @@ mod tests {
                 h: 10,
             },
             fill: Fill::Zone("Strap".into()),
+            ring: None,
         });
         assert_eq!(
             problems(&t),

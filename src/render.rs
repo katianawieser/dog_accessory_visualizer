@@ -35,6 +35,22 @@ pub fn svg(template: &Template, design: &Design, palettes: &[Palette]) -> String
     for (index, piece) in template.pieces.iter().enumerate() {
         let d = path_data(&piece.shape);
         let label = escape(&piece.label);
+        // A ring is drawn as a thick line in its color, over a slightly
+        // thicker dark line, so its edges show like any piece's outline.
+        // The dark line is only looks: it doesn't take clicks or taps.
+        let paint = |color: &str| match piece.ring {
+            Some(t) => format!(
+                r#"fill="none" stroke="{color}" stroke-width="{t}" stroke-linejoin="round""#
+            ),
+            None => format!(r#"fill="{color}" stroke="{OUTLINE}" stroke-width="1""#),
+        };
+        if let Some(t) = piece.ring {
+            let _ = write!(
+                out,
+                r#"<path class="ring-edge" d="{d}" fill="none" stroke="{OUTLINE}" stroke-width="{edge}" stroke-linejoin="round" pointer-events="none"/>"#,
+                edge = t + 2,
+            );
+        }
         match &piece.fill {
             Fill::Zone(zone) => {
                 let (fill, color_name) = match design.swatch_for(template, palettes, zone) {
@@ -44,15 +60,17 @@ pub fn svg(template: &Template, design: &Design, palettes: &[Palette]) -> String
                 // The tooltip/accessible name reads "Tip: Lilac".
                 let _ = write!(
                     out,
-                    r#"<path class="zone" data-piece="{index}" data-zone="{zone}" d="{d}" fill="{fill}" stroke="{OUTLINE}" stroke-width="1"><title>{label}: {color}</title></path>"#,
+                    r#"<path class="zone" data-piece="{index}" data-zone="{zone}" d="{d}" {paint}><title>{label}: {color}</title></path>"#,
                     zone = escape(zone),
                     color = escape(color_name),
+                    paint = paint(fill),
                 );
             }
             Fill::Fixed(hex) => {
                 let _ = write!(
                     out,
-                    r#"<path class="fixed" data-piece="{index}" d="{d}" fill="{hex}" stroke="{OUTLINE}" stroke-width="1"><title>{label}</title></path>"#,
+                    r#"<path class="fixed" data-piece="{index}" d="{d}" {paint}><title>{label}</title></path>"#,
+                    paint = paint(hex.as_str()),
                 );
             }
         }
@@ -117,6 +135,32 @@ pub fn path_data(shape: &Shape) -> String {
             let (cx, cy, r) = (f(cx), f(cy), f(r));
             let (left, right) = (cx - r, cx + r);
             format!("M{left} {cy}A{r} {r} 0 1 1 {right} {cy}A{r} {r} 0 1 1 {left} {cy}Z")
+        }
+        // Clockwise from the top edge: each corner is a quarter circle.
+        Shape::RoundedRect { x, y, w, h, r } => {
+            let (x, y, w, h) = (f(x), f(y), f(w), f(h));
+            let r = f(r).min(w / 2.0).min(h / 2.0);
+            let (right, bottom) = (x + w, y + h);
+            format!(
+                "M{a} {y}H{b}A{r} {r} 0 0 1 {right} {c}V{d}A{r} {r} 0 0 1 {b} {bottom}H{a}A{r} {r} 0 0 1 {x} {d}V{c}A{r} {r} 0 0 1 {a} {y}Z",
+                a = x + r,
+                b = right - r,
+                c = y + r,
+                d = bottom - r,
+            )
+        }
+        // Clockwise from the top edge: each corner is a 45° cut.
+        Shape::Clipped { x, y, w, h, cut } => {
+            let (x, y, w, h) = (f(x), f(y), f(w), f(h));
+            let c = f(cut).min(w / 2.0).min(h / 2.0);
+            let (right, bottom) = (x + w, y + h);
+            format!(
+                "M{a} {y}H{b}L{right} {cy}V{d}L{b} {bottom}H{a}L{x} {d}V{cy}Z",
+                a = x + c,
+                b = right - c,
+                cy = y + c,
+                d = bottom - c,
+            )
         }
     }
 }
@@ -286,6 +330,7 @@ mod tests {
                     h: 10,
                 },
                 fill: Fill::Zone("\"Strap\"".into()),
+                ring: None,
             }],
         };
         let palettes = vec![Palette {
@@ -301,5 +346,77 @@ mod tests {
         assert!(svg.contains("<title id=\"title\">Tom &amp; Jerry&#39;s &lt;leash&gt;</title>"));
         assert!(svg.contains(r#"data-zone="&quot;Strap&quot;""#));
         assert!(svg.contains("<title>&lt;b&gt;: Red &amp; Gold</title>"));
+    }
+
+    #[test]
+    fn rounded_rect_and_clipped_paths() {
+        assert_eq!(
+            path_data(&Shape::RoundedRect {
+                x: 0,
+                y: 0,
+                w: 40,
+                h: 20,
+                r: 4
+            }),
+            "M4 0H36A4 4 0 0 1 40 4V16A4 4 0 0 1 36 20H4A4 4 0 0 1 0 16V4A4 4 0 0 1 4 0Z"
+        );
+        // A radius over half the shorter side becomes half of it.
+        assert_eq!(
+            path_data(&Shape::RoundedRect {
+                x: 0,
+                y: 0,
+                w: 40,
+                h: 20,
+                r: 99
+            }),
+            path_data(&Shape::RoundedRect {
+                x: 0,
+                y: 0,
+                w: 40,
+                h: 20,
+                r: 10
+            })
+        );
+        assert_eq!(
+            path_data(&Shape::Clipped {
+                x: 10,
+                y: 0,
+                w: 30,
+                h: 16,
+                cut: 4
+            }),
+            "M14 0H36L40 4V12L36 16H14L10 12V4Z"
+        );
+    }
+
+    #[test]
+    fn rings_are_outlines_in_their_color() {
+        let mut template = demo::templates()[0].clone();
+        template.pieces.push(
+            Piece::new(
+                "O-ring",
+                Shape::Circle {
+                    cx: 120,
+                    cy: 300,
+                    r: 12,
+                },
+                Fill::Zone("Hardware".into()),
+            )
+            .ring(3),
+        );
+        let n = template.pieces.len() - 1;
+        let svg = svg(
+            &template,
+            &Design::starter(&template, &demo::palettes()),
+            &demo::palettes(),
+        );
+        let ring = svg.split(&format!(r#"data-piece="{n}""#)).nth(1).unwrap();
+        assert!(
+            ring.contains(r##"fill="none" stroke="#b9bec5" stroke-width="3""##),
+            "Silver line"
+        );
+        // Its dark edge comes first, doesn't take clicks, and isn't numbered.
+        assert!(svg.contains(r##"<path class="ring-edge" d="M108 300A12 12 0 1 1 132 300A12 12 0 1 1 108 300Z" fill="none" stroke="#2b2b2b" stroke-width="5" stroke-linejoin="round" pointer-events="none"/>"##));
+        assert_eq!(svg.matches("data-piece=").count(), template.pieces.len());
     }
 }

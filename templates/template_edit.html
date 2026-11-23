@@ -74,8 +74,11 @@
     <article id="shapes">
       <header><strong>Shapes</strong> <small>drawn in this order: later ones on top</small></header>
       <p><small>X and Y are the top-left corner, or a circle's center. Circles
-        use Radius; other shapes use Width and Height, and a rounded end or
-        triangle also uses Side. Boxes a shape doesn't use are greyed out.
+        use Radius; other shapes use Width and Height, a rounded end or
+        triangle also uses Side, and a rounded rectangle or clipped corners
+        use Radius for the corners. Ring draws a shape as an outline that
+        thick (a D-ring, a buckle frame); leave it empty for a filled shape.
+        Boxes a shape doesn't use are greyed out.
         The drawing follows your changes as you type; click a shape in it to
         find its row. Nothing is saved until you press “Save shapes”.</small></p>
       {% let errors = pieces_errors %}
@@ -110,6 +113,7 @@
               <label class="f num{% if !p.row.uses("w") %} unused{% endif %}" data-field="w">Width <input type="number" name="piece_w_{{ i }}" value="{{ p.row.w }}" min="0" max="5000" inputmode="numeric"></label>
               <label class="f num{% if !p.row.uses("h") %} unused{% endif %}" data-field="h">Height <input type="number" name="piece_h_{{ i }}" value="{{ p.row.h }}" min="0" max="5000" inputmode="numeric"></label>
               <label class="f num{% if !p.row.uses("r") %} unused{% endif %}" data-field="r">Radius <input type="number" name="piece_r_{{ i }}" value="{{ p.row.r }}" min="0" max="5000" inputmode="numeric"></label>
+              <label class="f num" title="Draw as an outline this thick (a D-ring, a buckle frame). Empty: filled.">Ring <input type="number" name="piece_ring_{{ i }}" value="{{ p.row.ring }}" min="1" max="5000" inputmode="numeric" placeholder="–"></label>
               <div class="piece-actions">
                 {% if p.can_up %}<button type="submit" name="move" value="up:{{ i }}" formaction="/templates/{{ id }}/shapes#piece-{{ i - 1 }}" class="small secondary outline" aria-label="Move {{ p.row.label }} up" title="Move up (drawn earlier, underneath)">↑</button>{% endif %}
                 {% if p.can_down %}<button type="submit" name="move" value="down:{{ i }}" formaction="/templates/{{ id }}/shapes#piece-{{ i + 1 }}" class="small secondary outline" aria-label="Move {{ p.row.label }} down" title="Move down (drawn later, on top)">↓</button>{% endif %}

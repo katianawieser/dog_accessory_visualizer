@@ -218,6 +218,32 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   boxes' min/max. Drawing svg `height: auto; max-height` (keeps proportions).
   135 tests. Firefox walkthrough `ff/m4d.py` (WebDriver PerformActions for
   pointer/keys; Meta = \ue03d).
+- **M4e/M4f plan (Katiana, 2026-11-23): modular, width-driven templates.**
+  "Move as one" mainly; a component tray; sizes from standard biothane
+  widths instead of pixel resizing. Components stay LIVE (change the
+  template width → every component redraws). Widths 3/8", 1/2", 5/8",
+  3/4", 1", 1.5" (template units = mm; lengths are drawing lengths).
+  Parts stay color-only; components (groups) are the "move as one" unit.
+  Fi collar structure (from maker diagrams she shared; structure only, no
+  copying): Strap A (buckle/D-ring side) + Strap B (tail) joined through
+  the Fi module (fixed black); Fi keeper A/B (clipped corners, 2 rivets)
+  either side; mount "in-line" or "on top"; strapkeeper (classic only);
+  nameplate (rounded/clipped plate, 2 rivets; engraving text later);
+  classic buckle + tail holes, or quick-release (halves at both ends).
+  Steps: M4e-1 new shapes (rounded rect, clipped corners, ring/outline);
+  M4e-2 widths + components (pure Rust), starters rebuilt incl. Fi
+  classic/quick-release; M4e-3 storage + editor shows components; M4f
+  tray, drag to place, move as one, snap along the strap, width select,
+  Ungroup; then M5.
+- **M4e-1 done:** `Shape::{RoundedRect {x,y,w,h,r}, Clipped {x,y,w,h,cut}}`
+  (corner clamped to half the shorter side in `render::path_data`);
+  `Piece.ring: Option<u32>` (+ `Piece::new`, `.ring(t)`), drawn as
+  `fill="none" stroke=color stroke-width=t` over a `class="ring-edge"`
+  dark line (t+2, `pointer-events="none"`, not numbered). Migration 0003
+  rebuilds `pieces` (new shape CHECKs, `ring > 0` column; corner size in
+  `r`). Editor: SHAPES has rounded_rect/clipped (use `x y w h r`), a Ring
+  box per row (empty = filled). Checked: migration on a backup of the real
+  db (34 pieces identical), shapes drawn in Firefox. 138 tests.
 
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking

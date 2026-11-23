@@ -54,6 +54,23 @@ the maker can type into a form.
 "logic stays in Rust" rule); layering transparent PNGs per color (what the
 Canva file does; every new color or style needs new images).
 
+**More shapes and rings (M4e-1).** Fi-compatible collars (from diagrams
+Katiana shared) need a rounded rectangle (nameplate, strapkeeper, the Fi
+module), a rectangle with clipped 45° corners (the keepers that hold the Fi
+tracker), and rings: D-rings, buckle frames and O-rings are outlines, not
+filled shapes.
+- The two new shapes store their corner size in the existing `r` column
+  (corner radius, or how far corners are cut); a corner over half the
+  shorter side is drawn as half of it, so any number draws something sane.
+- **A ring is a property of a piece, not a shape** (`Piece::ring`, a
+  thickness): a D-ring is a rounded end drawn as a ring, a buckle frame a
+  rounded rectangle, an O-ring a circle. It's drawn as a thick line in its
+  color over a slightly thicker dark line (so light colors keep an edge
+  like every other piece); the dark line ignores clicks and taps.
+- Migration 0003 rebuilds the `pieces` table, since SQLite can't change a
+  CHECK rule in place (create, copy, drop, rename). It was run on a backup
+  of the real database first: all 34 pieces came through identical.
+
 ## Validation that talks to the maker
 
 `Template::problems()` returns *every* problem at once, worded for the
