@@ -11,9 +11,11 @@
 
 pub mod db;
 pub mod demo;
+pub mod editing;
 pub mod material;
 pub mod models;
 pub mod photo_colors;
 pub mod photos;
 pub mod render;
+pub mod starters;
 pub mod web;

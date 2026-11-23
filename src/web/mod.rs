@@ -1,4 +1,4 @@
-//! The web app (Milestone 3): an Axum server that renders HTML pages.
+//! The web app: an Axum server that renders HTML pages.
 //!
 //! Design notes (the same as Munchiko Calendar's web layer):
 //! - Pages are rendered on the server with Askama templates (`templates/`).
@@ -18,9 +18,9 @@
 //!   uploads and "use this color" are plain forms.
 
 pub mod forms;
-mod home;
 mod palettes;
 mod photos;
+mod templates;
 
 #[cfg(test)]
 mod tests;
@@ -61,7 +61,13 @@ impl AppState {
 
 pub fn router(state: AppState) -> Router {
     Router::new()
-        .route("/", get(home::show))
+        .route("/", get(templates::home))
+        .route("/templates", get(templates::list).post(templates::create))
+        .route("/templates/new", get(templates::new_form))
+        .route("/templates/{id}", get(templates::edit))
+        .route("/templates/{id}/settings", post(templates::settings))
+        .route("/templates/{id}/parts", post(templates::parts))
+        .route("/templates/{id}/delete", post(templates::delete))
         .route("/palettes", get(palettes::list).post(palettes::create))
         .route("/palettes/{id}", get(palettes::show))
         .route("/palettes/{id}/rename", post(palettes::rename))

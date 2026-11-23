@@ -228,6 +228,30 @@ row (planned for M4c).
 **Revisit when:** a template passes ~20 pieces, editing on a phone is
 painful, or jumping from the preview to a row still leaves you hunting.
 
+## Template pages (M4a)
+
+- **Starters and examples are the same code.** `starters.rs` builds a blank
+  canvas or a leash/collar starter; `demo.rs` makes the example templates by
+  calling it. One place knows how to draw a basic leash, so the examples and
+  what a maker starts from can't drift apart.
+- **Starters don't assume palette names.** The maker picks which palette
+  the strap parts and the hardware offer; the defaults are guessed from the
+  names ("hardware" or "metal" for hardware).
+- **Parts are edited as one form with a hidden "original name" per row.**
+  That tells a rename ("Tip" → "Overlay") apart from removing one part and
+  adding another, so the shapes follow a rename. Swapping two names works
+  too (tested). Rows are numbered (`part_name_0`) instead of repeated,
+  because an unticked checkbox sends nothing, so repeated "remove" boxes
+  couldn't be matched to their rows.
+- **A part that shapes use can't be removed**; the message names the
+  shapes. Removing them silently would leave shapes colored by nothing.
+- **Drafts:** anything can be saved; the page lists what to fix, the list
+  marks "Draft · 2 to fix", and customers (M5) will only see templates with
+  nothing to fix. Shrinking the canvas below the shapes is allowed for the
+  same reason: it's listed, not refused.
+- `/` now goes to `/templates`; the customer view will get its own address.
+- On a phone, each part row becomes a small card (CSS only).
+
 ## Respecting other people's work
 
 The app was inspired by one company's tool, but the repo contains no

@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Templates{% endblock %}
+{% block content %}
+<div class="page-head">
+  <hgroup>
+    <h1>Templates</h1>
+    <p>Each product, drawn with example colors from each part's palette.</p>
+  </hgroup>
+  <a href="/templates/new" role="button">New template</a>
+</div>
+
+{% if cards.is_empty() %}
+<p>No templates yet. <a href="/templates/new">Make the first one</a>.</p>
+{% endif %}
+
+<div class="template-grid">
+  {% for card in cards %}
+  <article class="template-card">
+    <header>
+      <a href="{{ card.href }}"><strong>{{ card.name }}</strong></a>
+      {% if card.problems > 0 %}<span class="badge draft" title="Customers won't see it until its problems are fixed">Draft · {{ card.problems }} to fix</span>{% endif %}
+    </header>
+    {% let preview = card.preview %}
+    {% include "preview.html" %}
+  </article>
+  {% endfor %}
+</div>
+{% endblock %}

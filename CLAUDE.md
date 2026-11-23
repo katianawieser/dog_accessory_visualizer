@@ -147,6 +147,22 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   after each. Long-form trade-off: Katiana chose "build the long form,
   refine later"; reasoning, cheap M4b measures and revisit triggers are in
   DESIGN.md "Template editor: one form for all pieces".
+- **M4a done:** `src/starters.rs` (pure: `Starter::{Blank, LeashSingle,
+  LeashTwoTone, CollarTwoTone}` with key/from_key/label/`build(name,
+  strap_palette, hardware_palette, size)`; demo.rs's templates now come from
+  it, identical to before). `src/editing.rs` (pure: `PartRow { original,
+  name, palette, remove }`, `PartRow::of`, `pieces_using`, `apply_parts` →
+  new template or all problems; renames follow into pieces, swaps work,
+  removing a used part refused naming its shapes). forms.rs: `checked`,
+  `part_rows` (numbered fields `part_*_{i}` + `part_count`, capped at 500),
+  `OptionView::list`, `size(text, what)` 1..=5000. `web/templates.rs`
+  (replaces home.rs; `/` → 303 /templates): list (cards + "Draft · N to
+  fix"), new (blank w/h, starters with strap/hardware palette selects
+  defaulted by `default_palettes`, copy via `?from=ID`), editor page
+  (preview, problems or "✓ Ready", settings form, parts table with empty add
+  row, read-only shapes list via `describe_shape`, Duplicate, Delete),
+  POST settings/parts/delete. Shared `templates/preview.html`. Parts rows
+  stack as cards under 600px. 113 tests; checked in headless Chrome (no JS).
 
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking

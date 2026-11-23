@@ -33,7 +33,7 @@ design file. Here instead:
   photos), and where that broke down.
 
 **Built with** Rust · Axum · SQLite (sqlx, migrations) · Askama
-server-rendered templates · Pico CSS · the `image` crate. 91 tests. Design decisions and
+server-rendered templates · Pico CSS · the `image` crate. 113 tests. Design decisions and
 trade-offs: **[docs/DESIGN.md](docs/DESIGN.md)**.
 
 ## Quick start
@@ -54,6 +54,14 @@ over, stop the app and delete `visualizer.db*` and `photos/`.
 
 - **Templates** (home page): every product drawn with example colors; parts
   that share a palette get different colors, so two tone looks two tone.
+  Templates with something to fix are marked **Draft** (customers won't see
+  them). **New template** starts from a blank canvas, a leash or collar
+  starter shape, or a copy of another template.
+- **A template's page**: its drawing, what's left to fix, its name and
+  canvas size, and its **parts** (Strap, Tip, Hardware…), each with the
+  palette it offers. Renaming a part renames it on its shapes; a part that
+  shapes still use can't be removed. Shapes are listed (editing them comes
+  in M4b). Duplicate or delete from the bottom of the page.
 - **Colors**: palettes and their colors. Add a palette, then add colors with
   the color picker and an availability (available, limited stock, out of
   stock). Edit or delete a color from its row. A palette that a template
@@ -107,7 +115,7 @@ and shapes in one transaction, so a template is never half saved.
   - [x] **M3a**: web server, template previews, palette and color pages (add, edit, rename, delete, availability)
   - [x] **M3b**: a photo of the real material that can set a color (screen colors are approximate)
 - [ ] **M4**: Maker template editor
-  - [ ] **M4a**: template pages: list (drafts marked), new (blank, leash or collar starter, or a copy of another), rename, canvas size, parts and their palettes, delete
+  - [x] **M4a**: template pages: list (drafts marked), new (blank, leash or collar starter, or a copy of another), rename, canvas size, parts and their palettes, delete
   - [ ] **M4b**: the pieces table: every shape in one form, add/remove/reorder rows, save as a draft with its problems listed, Preview button
   - [ ] **M4c**: live preview while typing (a small script; the drawing is still made in Rust), then small editor helpers
 - [ ] **M5**: Customer view: tap a color, tap a part; summary to copy into an order
@@ -136,12 +144,14 @@ src/
   material.rs the main colors in the middle of a material photo + tests
   photos/       photo uploads: recognise, convert, thumbnail (copied from Munchiko)
   photo_colors.rs  a photo's main colors in CIE Lab (copied from Munchiko)
-  demo.rs     example templates and palettes (original, made for this project)
+  demo.rs     example palettes, and the example templates (made by starters.rs)
+  starters.rs ways to start a template: blank, leash or collar shapes + tests
+  editing.rs  changing a template's parts from the editor's form + tests
   main.rs     opens visualizer.db and starts the web server
   web/        the Axum web app
     mod.rs      router, cross-site form check, error pages, stylesheets
     forms.rs    reading forms (pure + tests)
-    home.rs     template previews
+    templates.rs template list, new template, the template editor page
     palettes.rs palette and color pages
     photos.rs   material photo upload, serving, "use this color"
     tests.rs    request tests on in-memory SQLite

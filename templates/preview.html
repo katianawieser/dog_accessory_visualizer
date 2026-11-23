@@ -1,0 +1,10 @@
+{# A template drawn with example colors, and those colors per part.
+   Expects `preview` (Preview). render::svg escapes every name itself, so
+   the markup goes in as is. #}
+<div class="drawing">{{ preview.svg|safe }}</div>
+<ul class="zones">
+  {% for (zone, chip) in preview.zones %}
+  <li><span class="zone-name">{{ zone }}</span>
+    {% if let Some(chip) = chip %}{% include "chip.html" %}{% else %}<em>no color</em>{% endif %}</li>
+  {% endfor %}
+</ul>

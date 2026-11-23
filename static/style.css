@@ -95,3 +95,50 @@ button.danger { --pico-color: var(--viz-danger); --pico-border-color: var(--viz-
 .dot.inline { width: 0.9rem; height: 0.9rem; vertical-align: -0.1rem; }
 .shade-set { color: var(--pico-ins-color, #15803d); font-weight: 600; }
 button.small { width: auto; padding: 0.25rem 0.7rem; font-size: 0.85rem; }
+
+/* Templates (M4a) */
+.page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
+.page-head > a[role="button"] { width: auto; }
+.badge {
+  display: inline-block;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.1rem 0.5rem;
+  border-radius: 1rem;
+  vertical-align: middle;
+}
+.badge.draft { background: var(--viz-muted-bg); color: var(--viz-limited); border: 1px solid var(--viz-limited); }
+.template-card header { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.editor { display: grid; grid-template-columns: minmax(14rem, 20rem) 1fr; gap: 1.5rem; align-items: start; }
+@media (max-width: 720px) { .editor { grid-template-columns: 1fr; } }
+.editor-preview .drawing svg { display: block; width: 100%; height: 22rem; }
+.editor-preview .drawing { background: var(--viz-muted-bg); border-radius: var(--pico-border-radius); padding: 0.5rem; }
+.ok { color: var(--pico-ins-color, #15803d); font-weight: 600; }
+.problems-box { border-left: 4px solid var(--viz-limited); }
+.problems-box ul { margin: 0; }
+table.parts input, table.parts select { margin-bottom: 0; }
+.inline-select { display: inline-block; width: auto; margin: 0 0 0 0.4rem; padding-top: 0.3rem; padding-bottom: 0.3rem; }
+.actions form { margin: 0; }
+.actions form button { margin: 0; }
+
+/* Visible only to screen readers. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.phone-only { display: none; }
+label.remove { margin: 0; }
+
+/* On a phone, each part row becomes a small card: name and palette side by
+   side, then what uses it and the remove box. */
+@media (max-width: 600px) {
+  table.parts thead { display: none; }
+  table.parts tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.4rem 0.6rem;
+    padding: 0.6rem 0;
+    border-bottom: 1px solid var(--pico-muted-border-color);
+  }
+  table.parts td { display: block; border: 0; padding: 0; }
+  table.parts td.used-by { grid-column: 1 / -1; }
+  .phone-only { display: inline; }
+  .wide-only { display: none; }
+}

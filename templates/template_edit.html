@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}{{ name }}{% endblock %}
+{% block content %}
+<nav aria-label="breadcrumb"><ul><li><a href="/templates">Templates</a></li><li>{{ name }}</li></ul></nav>
+<h1>{{ name }} {% if !problems.is_empty() %}<span class="badge draft">Draft</span>{% endif %}</h1>
+
+<div class="editor">
+  <section class="editor-preview">
+    {% include "preview.html" %}
+  </section>
+  <section>
+    {% if problems.is_empty() %}
+    <p class="ok">✓ Ready: customers will be able to use this template.</p>
+    {% else %}
+    <article class="problems-box">
+      <header><strong>To fix before customers can use it</strong></header>
+      <ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul>
+    </article>
+    {% endif %}
+
+    <article id="settings">
+      <header><strong>Name and canvas</strong></header>
+      {% let errors = settings_errors %}
+      {% include "form_errors.html" %}
+      <form method="post" action="/templates/{{ id }}/settings">
+        <label>Name <input type="text" name="name" value="{{ settings.name }}" required></label>
+        <div class="grid">
+          <label>Width <input type="number" name="width" value="{{ settings.width }}" min="1" max="5000" inputmode="numeric"></label>
+          <label>Height <input type="number" name="height" value="{{ settings.height }}" min="1" max="5000" inputmode="numeric"></label>
+        </div>
+        <button type="submit" class="secondary">Save name and canvas</button>
+      </form>
+    </article>
+  </section>
+</div>
+
+<article id="parts">
+  <header><strong>Parts the customer colors</strong></header>
+  <p><small>Each part offers the colors of one palette. Shapes that share a
+    part always match (a clip, D-ring and rivets as one "Hardware" part).
+    Renaming a part renames it on its shapes too.</small></p>
+  {% let errors = parts_errors %}
+  {% include "form_errors.html" %}
+  <form method="post" action="/templates/{{ id }}/parts">
+    <input type="hidden" name="part_count" value="{{ part_count }}">
+    <table class="parts">
+      <thead><tr><th>Part</th><th>Colors from</th><th>Used by</th><th>Remove</th></tr></thead>
+      <tbody>
+        {% for part in parts %}
+        <tr>
+          <td>
+            <input type="hidden" name="part_original_{{ part.index }}" value="{{ part.original }}">
+            <input type="text" name="part_name_{{ part.index }}" value="{{ part.name }}"
+                   {% if part.original.is_empty() %}placeholder="Add a part…"{% endif %} aria-label="Part name">
+          </td>
+          <td>
+            <select name="part_palette_{{ part.index }}" aria-label="Palette">
+              {% for o in part.palettes %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
+            </select>
+          </td>
+          <td class="used-by"><small>{% if part.used_by.is_empty() %}{% if !part.original.is_empty() %}<em>no shapes yet</em>{% endif %}{% else %}{{ part.used_by }}{% endif %}</small></td>
+          <td>{% if !part.original.is_empty() %}<label class="remove"><input type="checkbox" name="part_remove_{{ part.index }}"{% if part.remove %} checked{% endif %}> <span class="phone-only">Remove {{ part.name }}</span><span class="sr-only wide-only">Remove {{ part.name }}</span></label>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <button type="submit">Save parts</button>
+  </form>
+</article>
+
+<article id="shapes">
+  <header><strong>Shapes</strong> <small>(drawn in this order: later ones on top)</small></header>
+  {% if pieces.is_empty() %}
+  <p><em>No shapes yet.</em></p>
+  {% else %}
+  <table class="pieces">
+    <thead><tr><th>#</th><th>Label</th><th>Shape</th><th>Color</th></tr></thead>
+    <tbody>
+      {% for p in pieces %}
+      <tr>
+        <td>{{ loop.index }}</td>
+        <td>{{ p.label }}</td>
+        <td><small>{{ p.shape }}</small></td>
+        <td>{% if let Some(zone) = p.zone %}part: {{ zone }}{% endif %}{% if let Some(hex) = p.fixed_hex %}<span class="dot inline" style="background: {{ hex }}"></span> always <code>{{ hex }}</code>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  <p><small>Editing shapes comes next (M4b).</small></p>
+</article>
+
+<div class="actions">
+  <a href="/templates/new?from={{ id }}" role="button" class="secondary outline">Duplicate</a>
+  <form method="post" action="/templates/{{ id }}/delete" onsubmit="return confirm('Delete this template?')">
+    <button type="submit" class="danger outline">Delete template</button>
+  </form>
+</div>
+{% endblock %}

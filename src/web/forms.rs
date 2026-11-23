@@ -4,6 +4,7 @@
 //! hand us those pairs as a plain list, and [`FormData`] reads from it (the
 //! same helper as Munchiko Calendar's).
 
+use crate::editing::PartRow;
 use crate::models::{Availability, Hex, Swatch};
 
 /// The fields of one form submission.
@@ -22,6 +23,66 @@ impl FormData {
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.trim().to_string())
             .unwrap_or_default()
+    }
+
+    /// A checkbox: browsers only send it when it's ticked.
+    pub fn checked(&self, name: &str) -> bool {
+        self.0.iter().any(|(key, _)| key == name)
+    }
+
+    /// The parts form's rows. Each row's fields are numbered
+    /// (`part_name_0`, `part_palette_0`, `part_original_0`, `part_remove_0`)
+    /// rather than repeated, because an unticked checkbox sends nothing, so
+    /// repeated `part_remove` values couldn't be matched to their rows.
+    pub fn part_rows(&self) -> Vec<PartRow> {
+        let count: usize = self.text("part_count").parse().unwrap_or(0);
+        (0..count.min(MAX_ROWS))
+            .map(|i| PartRow {
+                original: self.text(&format!("part_original_{i}")),
+                name: self.text(&format!("part_name_{i}")),
+                palette: self.text(&format!("part_palette_{i}")),
+                remove: self.checked(&format!("part_remove_{i}")),
+            })
+            .collect()
+    }
+}
+
+/// More rows than any real form has: a guard against a crafted
+/// `part_count=99999999`.
+const MAX_ROWS: usize = 500;
+
+/// One option in a `<select>` whose choices come from the database.
+pub struct OptionView {
+    pub value: String,
+    pub label: String,
+    pub selected: bool,
+}
+
+impl OptionView {
+    /// Options with the same value and label, `selected` chosen ignoring case.
+    pub fn list<'a>(names: impl IntoIterator<Item = &'a str>, selected: &str) -> Vec<OptionView> {
+        names
+            .into_iter()
+            .map(|name| OptionView {
+                value: name.to_string(),
+                label: name.to_string(),
+                selected: name.eq_ignore_ascii_case(selected.trim()),
+            })
+            .collect()
+    }
+}
+
+/// Largest canvas side: far bigger than any leash drawing needs, small
+/// enough that a typo (an extra zero or three) is caught.
+pub const MAX_SIZE: u32 = 5000;
+
+/// A canvas width or height from a number box.
+pub fn size(text: &str, what: &str) -> Result<u32, String> {
+    match text.trim().parse::<u32>() {
+        Ok(n) if (1..=MAX_SIZE).contains(&n) => Ok(n),
+        _ => Err(format!(
+            "The {what} must be a whole number from 1 to {MAX_SIZE}."
+        )),
     }
 }
 
@@ -147,6 +208,50 @@ mod tests {
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
         )
+    }
+
+    #[test]
+    fn part_rows_are_read_by_number() {
+        let rows = form(&[
+            ("part_count", "2"),
+            ("part_original_0", "Tip"),
+            ("part_name_0", " Overlay "),
+            ("part_palette_0", "Biothane"),
+            ("part_remove_1", "on"),
+            ("part_original_1", "Keeper"),
+            ("part_name_1", "Keeper"),
+            ("part_palette_1", "Biothane"),
+        ])
+        .part_rows();
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].name.as_str(), rows[0].remove), ("Overlay", false));
+        assert_eq!(
+            (rows[1].original.as_str(), rows[1].remove),
+            ("Keeper", true)
+        );
+        assert!(form(&[("part_count", "lots")]).part_rows().is_empty());
+        assert_eq!(
+            form(&[("part_count", "99999999")]).part_rows().len(),
+            MAX_ROWS
+        );
+    }
+
+    #[test]
+    fn canvas_sizes_are_checked() {
+        assert_eq!(size(" 640 ", "width"), Ok(640));
+        for bad in ["0", "-5", "12.5", "", "wide", "50000"] {
+            assert_eq!(
+                size(bad, "width"),
+                Err("The width must be a whole number from 1 to 5000.".into()),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn options_select_ignoring_case() {
+        let options = OptionView::list(["Biothane", "Hardware finish"], " hardware FINISH");
+        assert!(!options[0].selected && options[1].selected);
     }
 
     #[test]

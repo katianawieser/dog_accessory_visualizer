@@ -10,7 +10,7 @@ use tower::ServiceExt;
 use super::{AppState, router};
 use crate::db::Repository;
 use crate::demo;
-use crate::models::{Availability, PaletteId, SwatchId};
+use crate::models::{Availability, Fill, PaletteId, SwatchId, Template as Product, TemplateId};
 use crate::photos::PhotoStore;
 use tempfile::TempDir;
 
@@ -77,9 +77,17 @@ const BIOTHANE: PaletteId = PaletteId(1);
 const HARDWARE: PaletteId = PaletteId(2);
 
 #[tokio::test]
-async fn home_draws_every_template_with_example_colors() {
+async fn home_goes_to_the_templates() {
     let (app, _) = setup().await;
     let reply = get(&app, "/").await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert_eq!(reply.location.as_deref(), Some("/templates"));
+}
+
+#[tokio::test]
+async fn templates_page_draws_every_template_with_example_colors() {
+    let (app, _) = setup().await;
+    let reply = get(&app, "/templates").await;
     assert_eq!(reply.status, StatusCode::OK);
     for name in ["Leash: single color", "Leash: two tone", "Collar: two tone"] {
         assert!(reply.html.contains(name), "{name}");
@@ -91,7 +99,8 @@ async fn home_draws_every_template_with_example_colors() {
     assert!(reply.html.contains(r##"fill="#c8323c""##), "Cherry strap");
     assert!(reply.html.contains(r##"fill="#f07a2a""##), "Tangerine tip");
     assert!(reply.html.contains("Silver"));
-    assert!(!reply.html.contains("Needs fixing"));
+    assert!(!reply.html.contains("Draft"), "the examples are all ready");
+    assert!(reply.html.contains(r#"href="/templates/1""#));
 }
 
 #[tokio::test]
@@ -273,8 +282,8 @@ async fn renaming_a_palette() {
         "Biothane classic"
     );
     // Templates follow, since zones store the palette's id.
-    let home = get(&app, "/").await;
-    assert!(!home.html.contains("Needs fixing"));
+    let list = get(&app, "/templates").await;
+    assert!(!list.html.contains("Draft"));
 
     let reply = post(&app, "/palettes/1/rename", "name=+").await;
     assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -551,4 +560,227 @@ async fn a_malformed_shade_is_refused() {
     assert_eq!(reply.status, StatusCode::BAD_REQUEST);
     let reply = post(&app, "/colors/999/shade", "hex=%23000000").await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
+}
+
+// ---------------------------------------------------------------------------
+// Template pages (M4a)
+// ---------------------------------------------------------------------------
+
+/// Template ids follow the seed order: leash single 1, leash two tone 2,
+/// collar 3.
+const LEASH_TWO_TONE: i64 = 2;
+
+#[tokio::test]
+async fn a_new_template_from_each_starter() {
+    let (app, db) = setup().await;
+    let form = |start: &str, name: &str| {
+        format!(
+            "name={name}&start={start}&copy_of=&strap_palette=Biothane\
+             &hardware_palette=Hardware+finish&width=240&height=640"
+        )
+    };
+
+    let reply = post(&app, "/templates", &form("collar-two-tone", "Wide+collar")).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert_eq!(reply.location.as_deref(), Some("/templates/4"));
+    let collar = db.get_template(TemplateId(4)).await.unwrap().item;
+    assert_eq!(collar.name, "Wide collar");
+    assert_eq!(collar.zones.len(), 4);
+    assert!(get(&app, "/templates/4").await.html.contains("✓ Ready"));
+
+    // Blank: its own size, no parts, so it's a draft.
+    let reply = post(
+        &app,
+        "/templates",
+        "name=Harness&start=blank&width=500&height=300",
+    )
+    .await;
+    assert_eq!(reply.location.as_deref(), Some("/templates/5"));
+    let blank = db.get_template(TemplateId(5)).await.unwrap().item;
+    assert_eq!(
+        (blank.width, blank.height, blank.pieces.len()),
+        (500, 300, 0)
+    );
+    let page = get(&app, "/templates/5").await.html;
+    assert!(page.contains("To fix before customers can use it"));
+    assert!(page.contains("Add at least one part the customer can color."));
+    assert!(
+        get(&app, "/templates")
+            .await
+            .html
+            .contains("Draft · 1 to fix")
+    );
+}
+
+#[tokio::test]
+async fn a_new_template_as_a_copy() {
+    let (app, db) = setup().await;
+    // The editor's Duplicate link pre-selects the copy.
+    let form = get(&app, &format!("/templates/new?from={LEASH_TWO_TONE}"))
+        .await
+        .html;
+    assert!(form.contains(r#"value="copy" checked"#));
+    assert!(form.contains(&format!(r#"<option value="{LEASH_TWO_TONE}" selected>"#)));
+
+    let reply = post(
+        &app,
+        "/templates",
+        &format!("name=Leash+v2&start=copy&copy_of={LEASH_TWO_TONE}"),
+    )
+    .await;
+    let id = reply
+        .location
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let copy = db.get_template(TemplateId(id)).await.unwrap().item;
+    let original = db
+        .get_template(TemplateId(LEASH_TWO_TONE))
+        .await
+        .unwrap()
+        .item;
+    assert_eq!(
+        copy,
+        Product {
+            name: "Leash v2".into(),
+            ..original
+        }
+    );
+}
+
+#[tokio::test]
+async fn new_template_mistakes_are_shown_back() {
+    let (app, _) = setup().await;
+    let reply = post(&app, "/templates", "name=&start=copy&copy_of=").await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(reply.html.contains("Give the template a name."));
+    assert!(reply.html.contains("Choose a template to copy."));
+
+    let reply = post(&app, "/templates", "name=X&start=blank&width=0&height=tall").await;
+    assert!(
+        reply
+            .html
+            .contains("The width must be a whole number from 1 to 5000.")
+    );
+    assert!(
+        reply
+            .html
+            .contains("The height must be a whole number from 1 to 5000.")
+    );
+    assert!(reply.html.contains(r#"value="tall""#), "input kept");
+
+    let reply = post(
+        &app,
+        "/templates",
+        "name=leash:+TWO+tone&start=blank&width=10&height=10",
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(reply.html.contains("There&#39;s already a template called"));
+}
+
+#[tokio::test]
+async fn editing_name_and_canvas() {
+    let (app, db) = setup().await;
+    let uri = format!("/templates/{LEASH_TWO_TONE}/settings");
+    let reply = post(
+        &app,
+        &uri,
+        "name=Leash+%E2%80%93+two+tone&width=300&height=700",
+    )
+    .await;
+    assert_eq!(reply.location, Some(format!("/templates/{LEASH_TWO_TONE}")));
+    let t = db
+        .get_template(TemplateId(LEASH_TWO_TONE))
+        .await
+        .unwrap()
+        .item;
+    assert_eq!(
+        (t.name.as_str(), t.width, t.height),
+        ("Leash – two tone", 300, 700)
+    );
+    assert_eq!(t.pieces.len(), 7, "shapes untouched");
+
+    // Shrinking the canvas below the shapes is allowed, and listed.
+    post(&app, &uri, "name=Leash&width=100&height=700").await;
+    let page = get(&app, &format!("/templates/{LEASH_TWO_TONE}"))
+        .await
+        .html;
+    assert!(page.contains("goes past the edge of the canvas"));
+
+    let reply = post(&app, &uri, "name=+&width=-1&height=700").await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(reply.html.contains("Give the template a name."));
+    assert!(reply.html.contains("The width must be"));
+}
+
+#[tokio::test]
+async fn editing_parts() {
+    let (app, db) = setup().await;
+    let uri = format!("/templates/{LEASH_TWO_TONE}/parts");
+    // Rename Tip → Overlay, move Hardware to the Biothane palette, add Handle.
+    let form = "part_count=4\
+        &part_original_0=Strap&part_name_0=Strap&part_palette_0=Biothane\
+        &part_original_1=Tip&part_name_1=Overlay&part_palette_1=Biothane\
+        &part_original_2=Hardware&part_name_2=Hardware&part_palette_2=Biothane\
+        &part_original_3=&part_name_3=Handle&part_palette_3=Biothane";
+    let reply = post(&app, &uri, form).await;
+    assert_eq!(
+        reply.location,
+        Some(format!("/templates/{LEASH_TWO_TONE}#parts"))
+    );
+    let t = db
+        .get_template(TemplateId(LEASH_TWO_TONE))
+        .await
+        .unwrap()
+        .item;
+    let zones: Vec<_> = t
+        .zones
+        .iter()
+        .map(|z| (z.name.as_str(), z.palette.as_str()))
+        .collect();
+    assert_eq!(
+        zones,
+        [
+            ("Strap", "Biothane"),
+            ("Overlay", "Biothane"),
+            ("Hardware", "Biothane"),
+            ("Handle", "Biothane")
+        ]
+    );
+    assert!(
+        t.pieces
+            .iter()
+            .any(|p| p.fill == Fill::Zone("Overlay".into()))
+    );
+    let page = get(&app, &format!("/templates/{LEASH_TWO_TONE}"))
+        .await
+        .html;
+    assert!(
+        page.contains("No shape uses the part"),
+        "Handle has no shapes yet"
+    );
+
+    // Removing a part that shapes use is refused, naming them.
+    let form = "part_count=1&part_original_0=Strap&part_name_0=Strap&part_palette_0=Biothane&part_remove_0=on";
+    let reply = post(&app, &uri, form).await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(reply.html.contains("these shapes use it: Strap"));
+}
+
+#[tokio::test]
+async fn deleting_a_template() {
+    let (app, db) = setup().await;
+    let reply = post(&app, &format!("/templates/{LEASH_TWO_TONE}/delete"), "").await;
+    assert_eq!(reply.location.as_deref(), Some("/templates"));
+    assert!(db.get_template(TemplateId(LEASH_TWO_TONE)).await.is_err());
+    assert_eq!(
+        get(&app, &format!("/templates/{LEASH_TWO_TONE}"))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
 }

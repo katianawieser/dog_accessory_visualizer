@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}New template{% endblock %}
+{% block content %}
+<nav aria-label="breadcrumb"><ul><li><a href="/templates">Templates</a></li><li>New template</li></ul></nav>
+<h1>New template</h1>
+
+{% include "form_errors.html" %}
+<form method="post" action="/templates">
+  <label>Name
+    <input type="text" name="name" value="{{ fields.name }}" placeholder="e.g. Leash: three tone" required>
+  </label>
+
+  <fieldset>
+    <legend><strong>Start from</strong></legend>
+    {% for s in starts %}
+    <label><input type="radio" name="start" value="{{ s.value }}"{% if s.checked %} checked{% endif %}> {{ s.label }}</label>
+    {% endfor %}
+    <label><input type="radio" name="start" value="copy"{% if copy_checked %} checked{% endif %}> A copy of
+      <select name="copy_of" aria-label="Template to copy" class="inline-select">
+        <option value="">choose a template…</option>
+        {% for o in copies %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
+      </select>
+    </label>
+  </fieldset>
+
+  <details open>
+    <summary>For a starter shape: which palettes its parts offer</summary>
+    <div class="grid">
+      <label>Strap parts (strap, tip, keeper)
+        <select name="strap_palette">
+          {% for o in strap_palettes %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Hardware (clip, D-ring, buckle, rivets)
+        <select name="hardware_palette">
+          {% for o in hardware_palettes %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
+        </select>
+      </label>
+    </div>
+  </details>
+
+  <details open>
+    <summary>For a blank canvas: its size</summary>
+    <div class="grid">
+      <label>Width <input type="number" name="width" value="{{ fields.width }}" min="1" max="5000" inputmode="numeric"></label>
+      <label>Height <input type="number" name="height" value="{{ fields.height }}" min="1" max="5000" inputmode="numeric"></label>
+    </div>
+    <small>In the template's own units; shapes are placed in the same units.
+      A leash drawn upright is about 240 × 640.</small>
+  </details>
+
+  <button type="submit">Create template</button>
+</form>
+{% endblock %}
