@@ -106,7 +106,10 @@ and shapes in one transaction, so a template is never half saved.
 - [x] **M3**: Maker pages for palettes and colors
   - [x] **M3a**: web server, template previews, palette and color pages (add, edit, rename, delete, availability)
   - [x] **M3b**: a photo of the real material that can set a color (screen colors are approximate)
-- [ ] **M4**: Maker template editor: add/edit/reorder pieces in a form with a live preview
+- [ ] **M4**: Maker template editor
+  - [ ] **M4a**: template pages: list (drafts marked), new (blank, leash or collar starter, or a copy of another), rename, canvas size, parts and their palettes, delete
+  - [ ] **M4b**: the pieces table: every shape in one form, add/remove/reorder rows, save as a draft with its problems listed, Preview button
+  - [ ] **M4c**: live preview while typing (a small script; the drawing is still made in Rust), then small editor helpers
 - [ ] **M5**: Customer view: tap a color, tap a part; summary to copy into an order
 - [ ] **M6**: Compare designs side by side; share a design by link
 - [ ] **M7**: Hardware photos (clips, buckles) as pieces; texture photos on swatches

@@ -133,6 +133,18 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   generated strip photo converted to HEIC with `sips`, uploaded via the real
   form → saved as JPEG, "purple · 56%" found first, clicked → "✓ Color set".
   macOS has no `timeout` command (again).
+- **M4 plan (Katiana's answers, 2026-11-23):** live preview via a small
+  script that posts the form to a Rust endpoint returning SVG + problems
+  (Preview button without JS); ONE table/form for all pieces (rows: label,
+  shape, x, y, w/h or r, side, fill = part or fixed hex), up/down to reorder,
+  saved whole (fits `update_template` replacing zones + pieces); new
+  template offers ALL of: blank canvas, leash or collar starter shapes
+  (generated in Rust, shared with demo.rs), duplicate an existing template;
+  saving with problems is allowed (draft): problems listed on the page, and
+  customers (M5) only see templates with no problems. Split: M4a template
+  pages + parts (zones), M4b pieces table + Preview button, M4c live preview
+  JS (check in Firefox) + helpers (e.g. click a shape → its row). Check in
+  after each.
 
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking
