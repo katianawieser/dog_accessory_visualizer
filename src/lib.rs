@@ -13,6 +13,8 @@ pub mod components;
 pub mod db;
 pub mod demo;
 pub mod editing;
+#[cfg(test)]
+pub mod fixtures;
 pub mod material;
 pub mod models;
 pub mod photo_colors;

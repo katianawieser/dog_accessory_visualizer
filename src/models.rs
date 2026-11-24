@@ -22,6 +22,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use crate::components::Build;
+
 // ---------------------------------------------------------------------------
 // IDs
 // ---------------------------------------------------------------------------
@@ -216,6 +218,20 @@ pub enum Shape {
 }
 
 impl Shape {
+    /// The same shape moved right by `dx` and down by `dy`.
+    pub fn moved(&self, dx: u32, dy: u32) -> Shape {
+        let mut shape = self.clone();
+        match &mut shape {
+            Shape::Rect { x, y, .. }
+            | Shape::RoundedEnd { x, y, .. }
+            | Shape::Triangle { x, y, .. }
+            | Shape::RoundedRect { x, y, .. }
+            | Shape::Clipped { x, y, .. } => (*x, *y) = (*x + dx, *y + dy),
+            Shape::Circle { cx, cy, .. } => (*cx, *cy) = (*cx + dx, *cy + dy),
+        }
+        shape
+    }
+
     /// The box the shape occupies: (left, top, right, bottom).
     pub fn bounds(&self) -> (u32, u32, u32, u32) {
         match *self {
@@ -327,12 +343,17 @@ impl Zone {
 
 /// A product shape drawn by the maker. Pieces are drawn in list order, so a
 /// later piece sits on top of an earlier one (tip over strap, rivet over tip).
+///
+/// A template can be *built* from components at a strap width (M4e, see
+/// `components.rs`); then the build's shapes are drawn first, and `pieces`
+/// are the maker's own extra (custom) shapes on top.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Template {
     pub name: String,
     pub width: u32,
     pub height: u32,
     pub zones: Vec<Zone>,
+    pub build: Option<Build>,
     pub pieces: Vec<Piece>,
 }
 
@@ -344,12 +365,20 @@ pub enum TemplateProblem {
     NoZones,
     ZoneWithoutName,
     DuplicateZone(String),
-    UnknownPalette { zone: String, palette: String },
+    UnknownPalette {
+        zone: String,
+        palette: String,
+    },
     UnusedZone(String),
-    UnknownZone { piece: String, zone: String },
+    UnknownZone {
+        piece: String,
+        zone: String,
+    },
     ZeroSize(String),
     OutsideCanvas(String),
     TipTooShort(String),
+    /// A component reaching past the strap's start or end (M4e).
+    OffTheStrap(String),
 }
 
 impl fmt::Display for TemplateProblem {
@@ -374,6 +403,10 @@ impl fmt::Display for TemplateProblem {
             }
             ZeroSize(p) => write!(f, "\"{p}\" has no size."),
             OutsideCanvas(p) => write!(f, "\"{p}\" goes past the edge of the canvas."),
+            OffTheStrap(c) => write!(
+                f,
+                "\"{c}\" goes past the end of the strap; move it along the strap or make the strap longer."
+            ),
             TipTooShort(p) => write!(
                 f,
                 "\"{p}\" is too short for its rounded end (at least half as long as it is wide)."
@@ -385,6 +418,19 @@ impl fmt::Display for TemplateProblem {
 impl Template {
     pub fn zone(&self, name: &str) -> Option<&Zone> {
         self.zones.iter().find(|z| same_name(&z.name, name))
+    }
+
+    /// Everything that's drawn, in order: the build's shapes, then the
+    /// custom shapes.
+    pub fn drawn_pieces(&self) -> Vec<Piece> {
+        let mut pieces = self.build.as_ref().map(Build::pieces).unwrap_or_default();
+        pieces.extend(self.pieces.iter().cloned());
+        pieces
+    }
+
+    /// How many of [`Template::drawn_pieces`] come from the build.
+    pub fn built_count(&self) -> usize {
+        self.build.as_ref().map_or(0, |b| b.pieces().len())
     }
 
     /// Every problem at once (not just the first), so a form can show them all.
@@ -422,7 +468,8 @@ impl Template {
             }
         }
 
-        for piece in &self.pieces {
+        let drawn = self.drawn_pieces();
+        for piece in &drawn {
             if let Fill::Zone(zone) = &piece.fill {
                 if self.zone(zone).is_none() {
                     found.push(UnknownZone {
@@ -441,11 +488,16 @@ impl Template {
             }
         }
 
+        if let Some(build) = &self.build {
+            for label in build.off_the_strap() {
+                found.push(OffTheStrap(label.to_string()));
+            }
+        }
+
         // A zone no piece uses would show up in the customer's list but change
         // nothing on the picture: confusing, so flag it.
         for zone in &self.zones {
-            let used = self
-                .pieces
+            let used = drawn
                 .iter()
                 .any(|p| matches!(&p.fill, Fill::Zone(z) if same_name(z, &zone.name)));
             if !used && !zone.name.trim().is_empty() {
@@ -633,6 +685,7 @@ mod tests {
             width: 100,
             height: 300,
             zones: vec![Zone::new("Strap", "Biothane"), Zone::new("Tip", "biothane")],
+            build: None,
             pieces: vec![
                 Piece {
                     label: "Strap".into(),
@@ -804,6 +857,7 @@ mod tests {
             width: 0,
             height: 10,
             zones: vec![],
+            build: None,
             pieces: vec![],
         };
         assert_eq!(

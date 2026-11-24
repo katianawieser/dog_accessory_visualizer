@@ -258,6 +258,29 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   strap width."). demo: 7 examples (old 3 first, ids 1–3; new 4–7; tests'
   `NEXT_ID = 8`). Template cards' drawings keep proportions. Components are
   BAKED into pieces until M4e-3 stores builds. 147 tests.
+- **M4e-3 done (Katiana: replace the original examples with built ones):**
+  `Template.build: Option<Build>` + `pieces` (custom, drawn on top);
+  `Template::drawn_pieces()`, `built_count()`; `Shape::moved`. `Build`
+  gained `origin` (strap start on canvas), `new`, `fit()`,
+  `pieces()`/`pieces_by_component()`, `using(zone)`, `off_the_strap()`,
+  `keep_on_strap()` (called in `template()` and `change_width`);
+  `components::change_width(template, w)`. `Component::Strap { length, end,
+  part, split: Option<Split {at, part}> }`; QuickRelease field is
+  `hardware`; `kind_label`, `parts`, `part_names_mut`. Ready builds:
+  `leash(w, two_tone)`, `classic_collar(w, two_tone)`, fi_classic_collar,
+  fi_quick_release_collar. Starters: Blank + 6 built (all `uses_width`
+  but Blank). demo: 6 built examples (ids 1–6). `TemplateProblem::
+  OffTheStrap`. Migration 0004 (`builds`, `components`). db: sql_text! for
+  StrapWidth/Axis/StrapEnd/Half; ComponentRow/ComponentColumns. render:
+  `data-component="k"` on built shapes. editing: renames into components;
+  removal message "can't be removed while these use it: …". Web: POST
+  `/templates/{id}/width` (BadRequest if not a std width or no build),
+  "Strap and components" section, "Custom shapes" header, `data-rows`
+  "-1" for built shapes (JS ignores them). Tests: `src/fixtures.rs`
+  (`leash()`, `collar()`, test-only); web `setup()` adds the hand-drawn
+  leash as `HAND_DRAWN = 7`, `NEXT_ID = 8`. Her real db: still at migration
+  2 until she restarts; 0003+0004 checked on a backup. Her old templates
+  (made before) stay hand-drawn. 153 tests.
 
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking

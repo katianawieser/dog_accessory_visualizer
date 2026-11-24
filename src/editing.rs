@@ -45,14 +45,22 @@ impl PartRow {
     }
 }
 
-/// The labels of the pieces colored by part `zone`.
+/// What part `zone` colors: the components that use it (by label), then
+/// the custom shapes (by label).
 pub fn pieces_using<'a>(template: &'a Template, zone: &str) -> Vec<&'a str> {
-    template
-        .pieces
-        .iter()
-        .filter(|p| matches!(&p.fill, Fill::Zone(z) if same_name(z, zone)))
-        .map(|p| p.label.as_str())
-        .collect()
+    let mut users = template
+        .build
+        .as_ref()
+        .map(|b| b.using(zone))
+        .unwrap_or_default();
+    users.extend(
+        template
+            .pieces
+            .iter()
+            .filter(|p| matches!(&p.fill, Fill::Zone(z) if same_name(z, zone)))
+            .map(|p| p.label.as_str()),
+    );
+    users
 }
 
 /// The template with its parts as the form says, or every problem in the
@@ -83,8 +91,8 @@ pub fn apply_parts(
             let users = pieces_using(template, original);
             if !users.is_empty() {
                 problems.push(format!(
-                    "\"{original}\" can't be removed while these shapes use it: {}. Change or \
-                     remove those shapes first.",
+                    "\"{original}\" can't be removed while these use it: {}. Change or \
+                     remove them first.",
                     users.join(", ")
                 ));
                 // Keep it, so the other checks still see it.
@@ -114,11 +122,25 @@ pub fn apply_parts(
     }
     let mut changed = template.clone();
     changed.zones = zones;
+    // Each name is looked up once, among the OLD names, so a swap (Strap ↔
+    // Tip) doesn't rename twice.
+    let rename = |zone: &mut String| {
+        if let Some((_, new)) = renames.iter().find(|(old, _)| same_name(old, zone)) {
+            *zone = new.to_string();
+        }
+    };
     for piece in &mut changed.pieces {
         if let Fill::Zone(zone) = &mut piece.fill {
-            if let Some((_, new)) = renames.iter().find(|(old, _)| same_name(old, zone)) {
-                *zone = new.to_string();
-            }
+            rename(zone);
+        }
+    }
+    if let Some(build) = &mut changed.build {
+        for placed in &mut build.components {
+            placed
+                .component
+                .part_names_mut()
+                .into_iter()
+                .for_each(rename);
         }
     }
     Ok(changed)
@@ -537,7 +559,7 @@ mod tests {
     use crate::demo;
 
     fn leash() -> Template {
-        demo::templates().remove(1) // Strap, Tip, Hardware
+        crate::fixtures::leash() // Strap, Tip, Hardware; 7 hand-drawn shapes
     }
 
     fn rows(t: &Template) -> Vec<PartRow> {
@@ -602,8 +624,8 @@ mod tests {
         assert_eq!(
             apply_parts(&t, &r, &demo::palettes()),
             Err(vec![
-                "\"Tip\" can't be removed while these shapes use it: Tip overlay. Change or \
-                 remove those shapes first."
+                "\"Tip\" can't be removed while these use it: Tip overlay. Change or \
+                 remove them first."
                     .to_string()
             ])
         );
@@ -654,7 +676,7 @@ mod tests {
 
     #[test]
     fn unchanged_shape_rows_change_nothing() {
-        for t in demo::templates() {
+        for t in [crate::fixtures::leash(), crate::fixtures::collar()] {
             assert_eq!(
                 apply_pieces(&t, &PieceRow::of(&t)),
                 Ok(t.clone()),
@@ -666,7 +688,7 @@ mod tests {
 
     #[test]
     fn rows_show_every_shape_kind_and_its_color() {
-        let t = demo::templates().remove(2); // collar: triangle, circles, fixed holes
+        let t = crate::fixtures::collar(); // triangle, circles, fixed holes
         let r = PieceRow::of(&t);
         let triangle = r.iter().find(|r| r.shape == "triangle").unwrap();
         assert!(triangle.uses("side") && triangle.uses("w") && !triangle.uses("r"));
@@ -883,5 +905,26 @@ mod tests {
         duplicate_row(&mut r, 0);
         assert!(!r[1].remove);
         assert_eq!(duplicate_row(&mut r, 99), None);
+    }
+
+    #[test]
+    fn renames_reach_the_components_too() {
+        // A built two tone leash: the tip overlay colors "Tip".
+        let t = demo::templates().remove(1);
+        let mut r = rows(&t);
+        r[0].name = "Tip".into(); // Strap ↔ Tip, swapped
+        r[1].name = "Strap".into();
+        let changed = apply_parts(&t, &r, &demo::palettes()).unwrap();
+        let build = changed.build.as_ref().unwrap();
+        assert_eq!(build.using("Strap"), ["Tip"], "the overlay");
+        assert!(build.using("Tip").contains(&"Strap"), "the strap");
+        assert_eq!(changed.problems(&demo::palettes()), vec![]);
+        // And a part a component uses can't be removed.
+        let mut r = rows(&t);
+        r[1].remove = true;
+        assert_eq!(
+            apply_parts(&t, &r, &demo::palettes()).unwrap_err(),
+            vec!["\"Tip\" can't be removed while these use it: Tip. Change or remove them first."]
+        );
     }
 }

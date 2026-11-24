@@ -9,8 +9,9 @@
 //!
 //! Colorable pieces carry `data-zone="Strap"`; the customer page's small
 //! script (M5) only has to read that attribute to know what was tapped.
-//! Every piece also carries its position in the template, `data-piece="3"`,
-//! so the maker's editor (M4c) can jump from a shape to its row.
+//! Every piece also carries its position in the drawing, `data-piece="3"`,
+//! so the maker's editor (M4c) can jump from a shape to its row, and a
+//! shape drawn by a component (M4e) says which: `data-component="2"`.
 
 use crate::models::{Design, Fill, Palette, Shape, Side, Template};
 use std::fmt::Write;
@@ -32,7 +33,20 @@ pub fn svg(template: &Template, design: &Design, palettes: &[Palette]) -> String
         h = template.height,
         name = escape(&template.name),
     );
-    for (index, piece) in template.pieces.iter().enumerate() {
+    // The build's shapes first (each knowing its component), then the
+    // maker's custom shapes on top.
+    let built = template
+        .build
+        .as_ref()
+        .map(|b| b.pieces_by_component())
+        .unwrap_or_default();
+    let drawn = built
+        .into_iter()
+        .map(|(component, piece)| (Some(component), piece))
+        .chain(template.pieces.iter().cloned().map(|piece| (None, piece)));
+    for (index, (component, piece)) in drawn.enumerate() {
+        let piece = &piece;
+        let component = component.map_or(String::new(), |c| format!(r#" data-component="{c}""#));
         let d = path_data(&piece.shape);
         let label = escape(&piece.label);
         // A ring is drawn as a thick line in its color, over a slightly
@@ -60,7 +74,7 @@ pub fn svg(template: &Template, design: &Design, palettes: &[Palette]) -> String
                 // The tooltip/accessible name reads "Tip: Lilac".
                 let _ = write!(
                     out,
-                    r#"<path class="zone" data-piece="{index}" data-zone="{zone}" d="{d}" {paint}><title>{label}: {color}</title></path>"#,
+                    r#"<path class="zone" data-piece="{index}"{component} data-zone="{zone}" d="{d}" {paint}><title>{label}: {color}</title></path>"#,
                     zone = escape(zone),
                     color = escape(color_name),
                     paint = paint(fill),
@@ -69,7 +83,7 @@ pub fn svg(template: &Template, design: &Design, palettes: &[Palette]) -> String
             Fill::Fixed(hex) => {
                 let _ = write!(
                     out,
-                    r#"<path class="fixed" data-piece="{index}" d="{d}" {paint}><title>{label}</title></path>"#,
+                    r#"<path class="fixed" data-piece="{index}"{component} d="{d}" {paint}><title>{label}</title></path>"#,
                     paint = paint(hex.as_str()),
                 );
             }
@@ -267,7 +281,7 @@ mod tests {
 
     #[test]
     fn zones_use_the_chosen_color_or_unpainted() {
-        let template = &demo::templates()[1]; // two tone leash
+        let template = &crate::fixtures::leash(); // two tone, hand-drawn
         let palettes = demo::palettes();
         let mut design = Design::new();
         design
@@ -288,7 +302,7 @@ mod tests {
 
     #[test]
     fn fixed_pieces_are_not_tappable() {
-        let template = &demo::templates()[0];
+        let template = &crate::fixtures::collar();
         let svg = svg(template, &Design::new(), &demo::palettes());
         // Every fixed piece is drawn, and none of them carries a zone.
         let fixed = template
@@ -306,7 +320,7 @@ mod tests {
 
     #[test]
     fn every_piece_is_numbered_in_drawing_order() {
-        let template = &demo::templates()[1];
+        let template = &crate::fixtures::leash();
         let svg = svg(template, &Design::new(), &demo::palettes());
         for i in 0..template.pieces.len() {
             assert_eq!(svg.matches(&format!(r#" data-piece="{i}" "#)).count(), 1);
@@ -321,6 +335,7 @@ mod tests {
             width: 10,
             height: 10,
             zones: vec![Zone::new("\"Strap\"", "Mine & yours")],
+            build: None,
             pieces: vec![Piece {
                 label: "<b>".into(),
                 shape: Shape::Rect {
@@ -391,7 +406,7 @@ mod tests {
 
     #[test]
     fn rings_are_outlines_in_their_color() {
-        let mut template = demo::templates()[0].clone();
+        let mut template = crate::fixtures::leash();
         template.pieces.push(
             Piece::new(
                 "O-ring",

@@ -36,6 +36,32 @@
       </form>
     </article>
 
+    {% if let Some(build) = build %}
+    <article id="components">
+      <header><strong>Strap and components</strong></header>
+      <form method="post" action="/templates/{{ id }}/width" class="inline-form">
+        <label class="sr-only" for="strap-width">Strap width</label>
+        <select name="strap_width" id="strap-width">
+          {% for o in build.widths %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
+        </select>
+        <button type="submit" class="secondary">Change width</button>
+      </form>
+      <p><small>Every component is drawn to fit the strap width: change it
+        and the buckle, keepers, rivets and Fi mount all follow. Each one sits
+        at a distance along the strap (from its start).</small></p>
+      <table class="components">
+        <thead><tr><th>Component</th><th>Kind</th><th>Along the strap</th><th>Parts it colors</th></tr></thead>
+        <tbody>
+          {% for c in build.components %}
+          <tr><td>{{ c.label }}</td><td>{{ c.kind }}</td><td>{{ c.at }}</td><td><small>{% if c.parts.is_empty() %}<em>fixed colors</em>{% else %}{{ c.parts }}{% endif %}</small></td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <p><small>Moving and adding components comes with the component tray (M4f).
+        For anything else, add custom shapes below.</small></p>
+    </article>
+    {% endif %}
+
     <article id="parts">
       <header><strong>Parts the customer colors</strong></header>
       <p><small>Each part offers the colors of one palette. Shapes that share a
@@ -72,7 +98,7 @@
     </article>
 
     <article id="shapes">
-      <header><strong>Shapes</strong> <small>drawn in this order: later ones on top</small></header>
+      <header><strong>{% if build.is_some() %}Custom shapes{% else %}Shapes{% endif %}</strong> <small>drawn in this order: later ones on top{% if build.is_some() %}, over the components{% endif %}</small></header>
       <p><small>X and Y are the top-left corner, or a circle's center. Circles
         use Radius; other shapes use Width and Height, a rounded end or
         triangle also uses Side, and a rounded rectangle or clipped corners

@@ -473,6 +473,45 @@ strap while the tracker itself has a fixed size. Components stay **live**
   canvas; a wider strap makes every part bigger while lengths stay; moving
   one component moves only its shapes; parts get the right palettes.
 
+## Live components: stored, redrawn, kept on the strap (M4e-3)
+
+**Every example is now built from components** (Katiana's choice): leashes
+single and two tone, collars classic and two tone, and the two Fi collars.
+The first hand-drawn examples live on as test fixtures (`fixtures.rs`),
+because the shapes table and drag layer still need hand-drawn shapes to
+test against.
+
+- **A template = an optional build + custom shapes.** `Template::build` holds
+  the width, direction, where the strap starts on the canvas (`origin`) and
+  the components; `pieces` are the maker's own shapes, drawn on top.
+  `Template::drawn_pieces()` is what the drawing and every check use.
+- **Changing the width moves nothing else.** The strap keeps its start, so
+  custom shapes stay lined up; if a wider buckle needs room past the top or
+  left edge, the build *and* the custom shapes shift together, and the
+  canvas grows (or, with no custom shapes, is fitted exactly).
+- **Components stay on the strap.** At a wider width a keeper or a row of
+  holes (spaced by the width) can run past the tail. Rather than flagging
+  it and leaving the maker to fix it, Rust slides it back just far enough
+  (`Build::keep_on_strap`), when a starter is made and when the width
+  changes. A new check, "goes past the end of the strap", lists what still
+  can't fit. The check found this in the starters themselves: the classic
+  collar's holes ran off the tail at 1".
+- **Storage (migration 0004):** `builds` (one row per built template) and
+  `components` (one column per setting, NULL where it doesn't apply, a
+  per-kind CHECK, hardware a part OR a fixed color, a split strap always
+  with its second part). Parts are zone ids with two-column foreign keys,
+  as for pieces, so a component can't use another template's part. Saving
+  deletes pieces and the build (components cascade) before zones.
+- **Renames reach components** (and swaps still work), and a part a
+  component uses can't be removed; "Used by" names the components.
+- **In the editor:** a Strap width select ("Change width") and a read-only
+  list of components (kind, place along the strap, parts). Built shapes are
+  drawn with `data-component` and have no row in the shapes table (-1 in
+  `data-rows`), so clicking them selects nothing yet: moving and adding
+  components is the tray (M4f).
+- Migration checked on a backup of the real database (still at migration 2,
+  so 0003 and 0004 ran together): all 34 pieces identical, every page loads.
+
 ## Respecting other people's work
 
 The app was inspired by one company's tool, but the repo contains no

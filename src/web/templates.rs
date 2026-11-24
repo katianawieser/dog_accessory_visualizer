@@ -31,7 +31,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use super::forms::{FormData, OptionView, size};
 use super::palettes::ChipView;
 use super::{AppError, AppState, render};
-use crate::components::StrapWidth;
+use crate::components::{self, Build, StrapWidth};
 use crate::db::DbError;
 use crate::editing::{
     FIXED, FIXED_USES, PartRow, PieceRow, SHAPES, SIDES, add_row, apply_parts, apply_pieces,
@@ -495,12 +495,14 @@ struct Drawing {
 }
 
 impl Drawing {
+    /// `rows`: for each custom shape drawn, its row in the shapes form. The
+    /// build's shapes are drawn first and have no row (-1).
     fn new(template: &Product, palettes: &[Palette], rows: &[usize]) -> Drawing {
+        let built = std::iter::repeat_n("-1".to_string(), template.built_count());
         Drawing {
             preview: preview(template, palettes),
-            rows: rows
-                .iter()
-                .map(ToString::to_string)
+            rows: built
+                .chain(rows.iter().map(ToString::to_string))
                 .collect::<Vec<_>>()
                 .join(" "),
             problems: template
@@ -520,6 +522,8 @@ struct EditPage {
     /// The saved template has problems.
     draft: bool,
     live: LivePanel,
+    /// Built from components: its strap width choices and its components.
+    build: Option<BuildView>,
     settings: SettingsFields,
     settings_errors: Vec<String>,
     parts: Vec<PartView>,
@@ -528,6 +532,51 @@ struct EditPage {
     pieces: Vec<PieceView>,
     piece_count: usize,
     pieces_errors: Vec<String>,
+}
+
+/// The "Strap and components" section of a built template.
+struct BuildView {
+    widths: Vec<OptionView>,
+    components: Vec<ComponentView>,
+}
+
+struct ComponentView {
+    label: String,
+    kind: &'static str,
+    at: u32,
+    /// "Strap A, Strap B"; empty for fixed colors only (holes).
+    parts: String,
+}
+
+impl BuildView {
+    fn of(build: &Build) -> BuildView {
+        BuildView {
+            widths: StrapWidth::ALL
+                .iter()
+                .map(|w| OptionView {
+                    value: w.key().into(),
+                    label: w.label(),
+                    selected: *w == build.width,
+                })
+                .collect(),
+            components: build
+                .components
+                .iter()
+                .map(|p| ComponentView {
+                    label: p.label.clone(),
+                    kind: p.component.kind_label(),
+                    at: p.at,
+                    parts: p
+                        .component
+                        .parts()
+                        .iter()
+                        .map(|(name, _)| *name)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                })
+                .collect(),
+        }
+    }
 }
 
 /// What a re-shown editor page keeps from a failed form.
@@ -630,6 +679,7 @@ async fn edit_page(
             name: template.name.clone(),
             draft: !template.problems(&palettes).is_empty(),
             live,
+            build: template.build.as_ref().map(BuildView::of),
             settings,
             settings_errors,
             part_count: parts.len(),
@@ -791,6 +841,27 @@ pub async fn shapes_preview(
         },
     };
     render(StatusCode::OK, panel)
+}
+
+/// `POST /templates/{id}/width`: a built template at another strap width.
+/// Every component redraws to fit; nothing else moves (see
+/// `components::change_width`). Only the page's own select sends this, so
+/// anything else is refused plainly.
+pub async fn width(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Form(pairs): Form<Vec<(String, String)>>,
+) -> Result<Response, AppError> {
+    let id = TemplateId(id);
+    let template = state.db.get_template(id).await?.item;
+    let width = StrapWidth::from_key(&FormData::new(pairs).text("strap_width"))
+        .ok_or(AppError::BadRequest)?;
+    if template.build.is_none() {
+        return Err(AppError::BadRequest);
+    }
+    let changed = components::change_width(&template, width);
+    state.db.update_template(id, &changed).await?;
+    Ok(Redirect::to(&format!("/templates/{}#components", id.0)).into_response())
 }
 
 pub async fn delete(

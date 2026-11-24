@@ -216,6 +216,12 @@
       return;
     }
     const row = onHandle ? selected : rowsOfPieces()[Number(shape.dataset.piece)];
+    // A component's shape has no row (-1): moving components comes with
+    // the component tray (M4f).
+    if (row === undefined || row < 0) {
+      select(null);
+      return;
+    }
     // Leave any box, so arrow keys and Delete act on the shape.
     document.activeElement?.blur();
     select(row);

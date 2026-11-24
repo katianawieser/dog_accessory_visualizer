@@ -20,6 +20,8 @@ use tempfile::TempDir;
 async fn setup() -> (Router, Repository) {
     let db = Repository::in_memory().await.unwrap();
     demo::seed(&db).await.unwrap();
+    // A template drawn shape by shape, for the shapes table (id HAND_DRAWN).
+    db.create_template(&crate::fixtures::leash()).await.unwrap();
     let state = AppState::new(db.clone(), PhotoStore::new("/nonexistent/photos"));
     (router(state), db)
 }
@@ -94,7 +96,11 @@ async fn templates_page_draws_every_template_with_example_colors() {
         assert!(reply.html.contains(&name), "{name}");
     }
     // Real SVG, not escaped text, with tappable zones.
-    assert_eq!(reply.html.matches("<svg ").count(), demo::templates().len());
+    // The examples, and the hand-drawn leash `setup` adds.
+    assert_eq!(
+        reply.html.matches("<svg ").count(),
+        demo::templates().len() + 1
+    );
     assert!(reply.html.contains(r#"data-zone="Hardware""#));
     // Parts sharing a palette take its colors in turn: Cherry, Tangerine...
     assert!(reply.html.contains(r##"fill="#c8323c""##), "Cherry strap");
@@ -567,9 +573,11 @@ async fn a_malformed_shade_is_refused() {
 // Template pages (M4a)
 // ---------------------------------------------------------------------------
 
-/// Template ids follow the seed order: leash single 1, leash two tone 2,
-/// collar 3, then the four built from components (4–7).
+/// Template ids follow the seed order: the six built examples (leash single
+/// 1, leash two tone 2, …), then the hand-drawn leash `setup` adds.
 const LEASH_TWO_TONE: i64 = 2;
+/// The hand-drawn leash (`fixtures::leash`): 7 shapes, Strap/Tip/Hardware.
+const HAND_DRAWN: i64 = 7;
 /// The first id a new template gets.
 const NEXT_ID: i64 = 8;
 
@@ -579,7 +587,7 @@ async fn a_new_template_from_each_starter() {
     let form = |start: &str, name: &str| {
         format!(
             "name={name}&start={start}&copy_of=&strap_palette=Biothane\
-             &hardware_palette=Hardware+finish&width=240&height=640"
+             &hardware_palette=Hardware+finish&strap_width=5/8&width=240&height=640"
         )
     };
 
@@ -710,10 +718,10 @@ async fn editing_name_and_canvas() {
         (t.name.as_str(), t.width, t.height),
         ("Leash – two tone", 300, 700)
     );
-    assert_eq!(t.pieces.len(), 7, "shapes untouched");
+    assert_eq!(t.build, demo::templates()[1].build, "components untouched");
 
     // Shrinking the canvas below the shapes is allowed, and listed.
-    post(&app, &uri, "name=Leash&width=100&height=700").await;
+    post(&app, &uri, "name=Leash&width=30&height=700").await;
     let page = get(&app, &format!("/templates/{LEASH_TWO_TONE}"))
         .await
         .html;
@@ -759,8 +767,9 @@ async fn editing_parts() {
             ("Handle", "Biothane")
         ]
     );
+    // The rename followed into the components (the tip overlay).
     assert!(
-        t.pieces
+        t.drawn_pieces()
             .iter()
             .any(|p| p.fill == Fill::Zone("Overlay".into()))
     );
@@ -776,7 +785,7 @@ async fn editing_parts() {
     let form = "part_count=1&part_original_0=Strap&part_name_0=Strap&part_palette_0=Biothane&part_remove_0=on";
     let reply = post(&app, &uri, form).await;
     assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(reply.html.contains("these shapes use it: Strap"));
+    assert!(reply.html.contains("these use it: Strap"));
 }
 
 #[tokio::test]
@@ -833,19 +842,14 @@ fn shapes_form(rows: &[PieceRow], extra: &str) -> String {
 }
 
 async fn two_tone(db: &Repository) -> Product {
-    db.get_template(TemplateId(LEASH_TWO_TONE))
-        .await
-        .unwrap()
-        .item
+    db.get_template(TemplateId(HAND_DRAWN)).await.unwrap().item
 }
 
 #[tokio::test]
 async fn the_editor_shows_every_shape_as_a_row() {
     let (app, db) = setup().await;
     let t = two_tone(&db).await;
-    let page = get(&app, &format!("/templates/{LEASH_TWO_TONE}"))
-        .await
-        .html;
+    let page = get(&app, &format!("/templates/{HAND_DRAWN}")).await.html;
     for (i, piece) in t.pieces.iter().enumerate() {
         assert!(page.contains(&format!(
             "name=\"piece_label_{i}\" value=\"{}\"",
@@ -872,11 +876,11 @@ async fn saving_shapes() {
     let added = add_row(&t, &mut rows);
     rows[added].label = "Keeper".into();
 
-    let uri = format!("/templates/{LEASH_TWO_TONE}/shapes");
+    let uri = format!("/templates/{HAND_DRAWN}/shapes");
     let reply = post(&app, &uri, &shapes_form(&rows, "&action=save")).await;
     assert_eq!(
         reply.location,
-        Some(format!("/templates/{LEASH_TWO_TONE}#shapes"))
+        Some(format!("/templates/{HAND_DRAWN}#shapes"))
     );
     let saved = two_tone(&db).await;
     assert_eq!(saved.pieces.len(), t.pieces.len());
@@ -892,7 +896,7 @@ async fn saving_shapes() {
 async fn preview_and_moves_show_changes_without_saving() {
     let (app, db) = setup().await;
     let t = two_tone(&db).await;
-    let uri = format!("/templates/{LEASH_TWO_TONE}/shapes");
+    let uri = format!("/templates/{HAND_DRAWN}/shapes");
 
     // Preview: the drawing and problems come from the unsaved rows.
     let mut rows = PieceRow::of(&t);
@@ -918,9 +922,7 @@ async fn preview_and_moves_show_changes_without_saving() {
     assert_eq!(two_tone(&db).await, t, "nothing saved");
 
     // A plain page view isn't marked unsaved.
-    let page = get(&app, &format!("/templates/{LEASH_TWO_TONE}"))
-        .await
-        .html;
+    let page = get(&app, &format!("/templates/{HAND_DRAWN}")).await.html;
     assert!(!page.contains("not saved yet"));
 }
 
@@ -931,7 +933,7 @@ async fn shape_mistakes_are_shown_back_and_nothing_saved() {
     let mut rows = PieceRow::of(&t);
     rows[0].w = "wide".into();
     rows[2].label = String::new();
-    let uri = format!("/templates/{LEASH_TWO_TONE}/shapes");
+    let uri = format!("/templates/{HAND_DRAWN}/shapes");
     let reply = post(&app, &uri, &shapes_form(&rows, "&action=save")).await;
     assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(
@@ -951,7 +953,7 @@ async fn shape_mistakes_are_shown_back_and_nothing_saved() {
 async fn the_live_preview_draws_the_form_without_saving() {
     let (app, db) = setup().await;
     let t = two_tone(&db).await;
-    let uri = format!("/templates/{LEASH_TWO_TONE}/shapes/preview");
+    let uri = format!("/templates/{HAND_DRAWN}/shapes/preview");
 
     // Unchanged: drawn, nothing to say about saving.
     let reply = post(&app, &uri, &shapes_form(&PieceRow::of(&t), "")).await;
@@ -976,7 +978,7 @@ async fn the_live_preview_keeps_the_last_drawing_while_a_row_is_unfinished() {
     let t = two_tone(&db).await;
     let mut rows = PieceRow::of(&t);
     rows[0].w = String::new(); // emptied, about to type a new width
-    let uri = format!("/templates/{LEASH_TWO_TONE}/shapes/preview");
+    let uri = format!("/templates/{HAND_DRAWN}/shapes/preview");
     let reply = post(&app, &uri, &shapes_form(&rows, "")).await;
     assert_eq!(reply.status, StatusCode::OK);
     assert!(reply.html.contains("Can't draw this yet:"));
@@ -990,9 +992,7 @@ async fn the_live_preview_keeps_the_last_drawing_while_a_row_is_unfinished() {
 async fn shapes_in_the_drawing_point_to_their_rows() {
     let (app, db) = setup().await;
     let t = two_tone(&db).await;
-    let page = get(&app, &format!("/templates/{LEASH_TWO_TONE}"))
-        .await
-        .html;
+    let page = get(&app, &format!("/templates/{HAND_DRAWN}")).await.html;
     let all: Vec<String> = (0..t.pieces.len()).map(|i| i.to_string()).collect();
     assert!(page.contains(&format!("data-rows=\"{}\"", all.join(" "))));
     assert!(page.contains(r#"data-piece="0""#));
@@ -1000,7 +1000,7 @@ async fn shapes_in_the_drawing_point_to_their_rows() {
     // With row 1 removed, the second shape drawn is row 2.
     let mut rows = PieceRow::of(&t);
     rows[1].remove = true;
-    let uri = format!("/templates/{LEASH_TWO_TONE}/shapes/preview");
+    let uri = format!("/templates/{HAND_DRAWN}/shapes/preview");
     let reply = post(&app, &uri, &shapes_form(&rows, "")).await;
     assert!(reply.html.contains("data-rows=\"0 2 3 "));
 }
@@ -1008,9 +1008,7 @@ async fn shapes_in_the_drawing_point_to_their_rows() {
 #[tokio::test]
 async fn the_page_says_which_boxes_each_choice_uses() {
     let (app, _) = setup().await;
-    let page = get(&app, &format!("/templates/{LEASH_TWO_TONE}"))
-        .await
-        .html;
+    let page = get(&app, &format!("/templates/{HAND_DRAWN}")).await.html;
     assert!(page.contains(r#"<option value="circle" data-uses="x y r""#));
     assert!(page.contains(r#"<option value="fixed" data-uses="hex""#));
     assert!(page.contains(r#"data-field="side""#));
@@ -1028,7 +1026,7 @@ async fn the_page_says_which_boxes_each_choice_uses() {
 async fn the_live_preview_refuses_other_websites() {
     let (app, db) = setup().await;
     let t = two_tone(&db).await;
-    let uri = format!("/templates/{LEASH_TWO_TONE}/shapes/preview");
+    let uri = format!("/templates/{HAND_DRAWN}/shapes/preview");
     let reply = post_with(
         &app,
         &uri,
@@ -1092,7 +1090,7 @@ async fn adding_a_shape_shows_a_ready_row_then_save_keeps_it() {
 async fn duplicating_a_shape_shows_the_copy_unsaved() {
     let (app, db) = setup().await;
     let t = two_tone(&db).await;
-    let uri = format!("/templates/{LEASH_TWO_TONE}/shapes");
+    let uri = format!("/templates/{HAND_DRAWN}/shapes");
     let reply = post(&app, &uri, &shapes_form(&PieceRow::of(&t), "&duplicate=0")).await;
     assert_eq!(reply.status, StatusCode::OK);
     assert!(
@@ -1130,7 +1128,7 @@ async fn a_fi_collar_starter_at_a_chosen_width() {
     let narrow = db.get_template(get_t(&narrow)).await.unwrap().item;
     let wide = db.get_template(get_t(&wide)).await.unwrap().item;
     let strap_height = |t: &Product| {
-        let (_, top, _, bottom) = t.pieces[0].shape.bounds();
+        let (_, top, _, bottom) = t.drawn_pieces()[0].shape.bounds();
         bottom - top
     };
     assert_eq!((strap_height(&narrow), strap_height(&wide)), (16, 25));
@@ -1141,4 +1139,68 @@ async fn a_fi_collar_starter_at_a_chosen_width() {
     let reply = post(&app, "/templates", &form("7/8")).await;
     assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(reply.html.contains("Choose a strap width."));
+}
+
+// --- Built templates (M4e-3) ---
+
+#[tokio::test]
+async fn a_built_template_lists_its_components_and_changes_width() {
+    let (app, db) = setup().await;
+    const FI_CLASSIC: i64 = 5;
+    let page = get(&app, &format!("/templates/{FI_CLASSIC}")).await.html;
+    assert!(page.contains("Strap and components"));
+    assert!(page.contains(r#"<option value="3/4" selected>3/4&#34; (19 mm)</option>"#));
+    assert!(page.contains("<td>Fi mount</td><td>Fi mount</td>"));
+    assert!(page.contains("Fi keeper A, Fi keeper B, Hardware"));
+    // Built shapes say which component drew them, and have no row (-1).
+    assert!(page.contains(r#"data-piece="0" data-component="0""#));
+    assert!(page.contains(r#"data-rows="-1 -1"#));
+    assert!(page.contains("Custom shapes"));
+
+    let before = db.get_template(TemplateId(FI_CLASSIC)).await.unwrap().item;
+    let uri = format!("/templates/{FI_CLASSIC}/width");
+    let reply = post(&app, &uri, "strap_width=1").await;
+    assert_eq!(
+        reply.location,
+        Some(format!("/templates/{FI_CLASSIC}#components"))
+    );
+    let after = db.get_template(TemplateId(FI_CLASSIC)).await.unwrap().item;
+    assert_eq!(
+        after.build.as_ref().unwrap().width,
+        crate::components::StrapWidth::W1
+    );
+    // The same components in the same places, except the holes: spaced for
+    // the wider strap, they slid back to stay on the tail.
+    let places = |t: &Product| {
+        t.build
+            .as_ref()
+            .unwrap()
+            .components
+            .iter()
+            .map(|p| (p.label.clone(), p.at))
+            .collect::<Vec<_>>()
+    };
+    let (old, new) = (places(&before), places(&after));
+    assert_eq!(old[..6], new[..6]);
+    assert!(new[6].1 < old[6].1, "holes {} → {}", old[6].1, new[6].1);
+    assert!(after.height > before.height);
+    assert!(after.problems(&demo::palettes()).is_empty());
+
+    // Only the page's own choices are accepted; a hand-drawn template has
+    // no width to change.
+    assert_eq!(
+        post(&app, &uri, "strap_width=7/8").await.status,
+        StatusCode::BAD_REQUEST
+    );
+    let hand = format!("/templates/{HAND_DRAWN}/width");
+    assert_eq!(
+        post(&app, &hand, "strap_width=1").await.status,
+        StatusCode::BAD_REQUEST
+    );
+    assert!(
+        !get(&app, &format!("/templates/{HAND_DRAWN}"))
+            .await
+            .html
+            .contains("Strap and components")
+    );
 }

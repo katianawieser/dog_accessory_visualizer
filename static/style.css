@@ -206,3 +206,7 @@ li.part-row select { padding-right: 1.8rem; background-position: center right 0.
   .editor.big .editor-preview .drawing svg { max-height: 70vh; }
 }
 @media (max-width: 720px) { .size-toggle { display: none; } }
+
+/* Built templates (M4e-3) */
+#live-drawing path[data-component] { cursor: default; }
+table.components td, table.components th { padding: 0.35rem 0.5rem; }

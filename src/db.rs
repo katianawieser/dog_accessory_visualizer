@@ -32,6 +32,7 @@ use sqlx::sqlite::{
     SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePool, SqlitePoolOptions,
 };
 
+use crate::components::{Axis, Build, Component, Half, Placed, Split, StrapEnd, StrapWidth};
 use crate::models::*;
 use crate::photos::ImageType;
 
@@ -170,6 +171,31 @@ sql_text!(Side {
     Bottom => "bottom",
     Left => "left",
     Right => "right",
+});
+
+sql_text!(StrapWidth {
+    W3_8 => "3/8",
+    W1_2 => "1/2",
+    W5_8 => "5/8",
+    W3_4 => "3/4",
+    W1 => "1",
+    W1_1_2 => "1-1/2",
+});
+
+sql_text!(Axis {
+    Horizontal => "horizontal",
+    Vertical => "vertical",
+});
+
+sql_text!(StrapEnd {
+    Square => "square",
+    Rounded => "rounded",
+    Pointed => "pointed",
+});
+
+sql_text!(Half {
+    Start => "start",
+    End => "end",
 });
 
 // ---------------------------------------------------------------------------
@@ -333,6 +359,180 @@ impl ShapeColumns {
             Shape::Clipped { x, y, w, h, cut } => ShapeColumns {
                 r: Some(cut),
                 ..boxed("clipped", x, y, w, h, None)
+            },
+        }
+    }
+}
+
+/// A `components` row, with its parts' names from joins.
+#[derive(FromRow)]
+struct ComponentRow {
+    template_id: i64,
+    label: String,
+    kind: String,
+    at: i64,
+    length: Option<i64>,
+    end_style: Option<String>,
+    half: Option<String>,
+    count: Option<i64>,
+    split_at: Option<i64>,
+    part: Option<String>,
+    part_b: Option<String>,
+    metal: Option<String>,
+    metal_hex: Option<String>,
+}
+
+impl ComponentRow {
+    fn into_model(self) -> Result<Placed> {
+        let number = |v: Option<i64>, col| needed(v, col).and_then(coord);
+        let part = || needed(self.part.clone(), "part");
+        let metal = || match (&self.metal, &self.metal_hex) {
+            (Some(zone), None) => Ok(Fill::Zone(zone.clone())),
+            (None, Some(hex)) => Ok(Fill::Fixed(hex_from_sql(hex)?)),
+            _ => Err(DbError::Corrupt("component without its hardware".into())),
+        };
+        let component = match self.kind.as_str() {
+            "strap" => Component::Strap {
+                length: number(self.length, "length")?,
+                end: StrapEnd::from_sql(&needed(self.end_style.clone(), "end_style")?)?,
+                part: part()?,
+                split: match (self.split_at, &self.part_b) {
+                    (Some(at), Some(b)) => Some(Split {
+                        at: coord(at)?,
+                        part: b.clone(),
+                    }),
+                    _ => None,
+                },
+            },
+            "classic_buckle" => Component::ClassicBuckle { hardware: metal()? },
+            "quick_release" => Component::QuickRelease {
+                half: Half::from_sql(&needed(self.half.clone(), "half")?)?,
+                hardware: metal()?,
+            },
+            "d_ring" => Component::DRing { hardware: metal()? },
+            "keeper" => Component::Keeper { part: part()? },
+            "nameplate" => Component::Nameplate {
+                part: part()?,
+                hardware: metal()?,
+            },
+            "tip_overlay" => Component::TipOverlay {
+                length: number(self.length, "length")?,
+                part: part()?,
+                hardware: metal()?,
+            },
+            "fi_mount" => Component::FiMount {
+                keeper_a: part()?,
+                keeper_b: needed(self.part_b.clone(), "part_b")?,
+                hardware: metal()?,
+            },
+            "rivet" => Component::Rivet { hardware: metal()? },
+            "hole_row" => Component::HoleRow {
+                count: number(self.count, "count")?,
+            },
+            "clip" => Component::Clip { hardware: metal()? },
+            "handle" => Component::Handle { part: part()? },
+            other => return Err(DbError::Corrupt(format!("unknown component {other:?}"))),
+        };
+        Ok(Placed {
+            label: self.label,
+            at: coord(self.at)?,
+            component,
+        })
+    }
+}
+
+/// How a component is spread over the `components` columns. Parts are
+/// still names here; `insert_parts` turns them into zone ids.
+#[derive(Default)]
+struct ComponentColumns<'a> {
+    kind: &'static str,
+    length: Option<u32>,
+    end_style: Option<&'static str>,
+    half: Option<&'static str>,
+    count: Option<u32>,
+    split_at: Option<u32>,
+    part: Option<&'a str>,
+    part_b: Option<&'a str>,
+    metal: Option<&'a Fill>,
+}
+
+impl<'a> ComponentColumns<'a> {
+    fn of(component: &'a Component) -> ComponentColumns<'a> {
+        let kind = |kind| ComponentColumns {
+            kind,
+            ..ComponentColumns::default()
+        };
+        match component {
+            Component::Strap {
+                length,
+                end,
+                part,
+                split,
+            } => ComponentColumns {
+                length: Some(*length),
+                end_style: Some(end.to_sql()),
+                part: Some(part),
+                split_at: split.as_ref().map(|s| s.at),
+                part_b: split.as_ref().map(|s| s.part.as_str()),
+                ..kind("strap")
+            },
+            Component::ClassicBuckle { hardware } => ComponentColumns {
+                metal: Some(hardware),
+                ..kind("classic_buckle")
+            },
+            Component::QuickRelease { half, hardware } => ComponentColumns {
+                half: Some(half.to_sql()),
+                metal: Some(hardware),
+                ..kind("quick_release")
+            },
+            Component::DRing { hardware } => ComponentColumns {
+                metal: Some(hardware),
+                ..kind("d_ring")
+            },
+            Component::Keeper { part } => ComponentColumns {
+                part: Some(part),
+                ..kind("keeper")
+            },
+            Component::Nameplate { part, hardware } => ComponentColumns {
+                part: Some(part),
+                metal: Some(hardware),
+                ..kind("nameplate")
+            },
+            Component::TipOverlay {
+                length,
+                part,
+                hardware,
+            } => ComponentColumns {
+                length: Some(*length),
+                part: Some(part),
+                metal: Some(hardware),
+                ..kind("tip_overlay")
+            },
+            Component::FiMount {
+                keeper_a,
+                keeper_b,
+                hardware,
+            } => ComponentColumns {
+                part: Some(keeper_a),
+                part_b: Some(keeper_b),
+                metal: Some(hardware),
+                ..kind("fi_mount")
+            },
+            Component::Rivet { hardware } => ComponentColumns {
+                metal: Some(hardware),
+                ..kind("rivet")
+            },
+            Component::HoleRow { count } => ComponentColumns {
+                count: Some(*count),
+                ..kind("hole_row")
+            },
+            Component::Clip { hardware } => ComponentColumns {
+                metal: Some(hardware),
+                ..kind("clip")
+            },
+            Component::Handle { part } => ComponentColumns {
+                part: Some(part),
+                ..kind("handle")
             },
         }
     }
@@ -769,6 +969,29 @@ impl Repository {
         .bind(only)
         .fetch_all(&mut *tx)
         .await?;
+        let builds: Vec<(i64, String, String, i64, i64)> = sqlx::query_as(
+            "SELECT template_id, strap_width, axis, origin_x, origin_y FROM builds
+             WHERE ?1 IS NULL OR template_id = ?1",
+        )
+        .bind(only)
+        .fetch_all(&mut *tx)
+        .await?;
+        // Each part column comes back as its zone's name (LEFT JOINs: most
+        // components use only some of them).
+        let components: Vec<ComponentRow> = sqlx::query_as(
+            "SELECT c.template_id, c.label, c.kind, c.at, c.length, c.end_style, c.half,
+                    c.count, c.split_at, a.name AS part, b.name AS part_b,
+                    m.name AS metal, c.metal_hex
+             FROM components c
+                  LEFT JOIN zones a ON a.id = c.part_zone_id
+                  LEFT JOIN zones b ON b.id = c.part_b_zone_id
+                  LEFT JOIN zones m ON m.id = c.metal_zone_id
+             WHERE ?1 IS NULL OR c.template_id = ?1
+             ORDER BY c.template_id, c.position",
+        )
+        .bind(only)
+        .fetch_all(&mut *tx)
+        .await?;
         // LEFT JOIN: fixed-color pieces have no zone, and must still come back.
         let pieces: Vec<PieceRow> = sqlx::query_as(
             "SELECT pc.template_id, pc.label, pc.shape, pc.x, pc.y, pc.w, pc.h, pc.r,
@@ -793,6 +1016,26 @@ impl Repository {
                 .map(|row| Ok((row.template_id, row.into_model()?)))
                 .collect::<Result<Vec<_>>>()?,
         );
+        let mut components = group(
+            components
+                .into_iter()
+                .map(|row| Ok((row.template_id, row.into_model()?)))
+                .collect::<Result<Vec<_>>>()?,
+        );
+        let mut builds: HashMap<i64, Build> = builds
+            .into_iter()
+            .map(|(template, width, axis, x, y)| {
+                Ok((
+                    template,
+                    Build {
+                        width: StrapWidth::from_sql(&width)?,
+                        axis: Axis::from_sql(&axis)?,
+                        origin: (coord(x)?, coord(y)?),
+                        components: components.remove(&template).unwrap_or_default(),
+                    },
+                ))
+            })
+            .collect::<Result<_>>()?;
         templates
             .into_iter()
             .map(|(id, name, width, height)| {
@@ -803,6 +1046,7 @@ impl Repository {
                         width: coord(width)?,
                         height: coord(height)?,
                         zones: zones.remove(&id).unwrap_or_default(),
+                        build: builds.remove(&id),
                         pieces: pieces.remove(&id).unwrap_or_default(),
                     },
                 })
@@ -829,8 +1073,13 @@ impl Repository {
                 id: id.0,
             });
         }
-        // Pieces first: they point at zones, which refuse to go while used.
+        // Pieces and components first: they point at zones, which refuse to
+        // go while used. Deleting the build deletes its components (CASCADE).
         sqlx::query("DELETE FROM pieces WHERE template_id = ?")
+            .bind(id.0)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM builds WHERE template_id = ?")
             .bind(id.0)
             .execute(&mut *tx)
             .await?;
@@ -936,6 +1185,70 @@ async fn insert_parts(
         .fetch_one(&mut *tx)
         .await?;
         zone_ids.push((name, id));
+    }
+
+    // A zone's new id by name, or the maker-worded problem.
+    let zone_id = |zone: &str, user: &str| {
+        zone_ids
+            .iter()
+            .find(|(n, _)| same_name(n, zone))
+            .map(|(_, id)| *id)
+            .ok_or_else(|| {
+                DbError::Invalid(
+                    TemplateProblem::UnknownZone {
+                        piece: user.to_string(),
+                        zone: zone.to_string(),
+                    }
+                    .to_string(),
+                )
+            })
+    };
+
+    if let Some(build) = &template.build {
+        sqlx::query(
+            "INSERT INTO builds (template_id, strap_width, axis, origin_x, origin_y)
+             VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(template_id)
+        .bind(build.width.to_sql())
+        .bind(build.axis.to_sql())
+        .bind(build.origin.0)
+        .bind(build.origin.1)
+        .execute(&mut *tx)
+        .await?;
+        for (position, placed) in build.components.iter().enumerate() {
+            let c = ComponentColumns::of(&placed.component);
+            let label = placed.label.trim();
+            let part = c.part.map(|z| zone_id(z, label)).transpose()?;
+            let part_b = c.part_b.map(|z| zone_id(z, label)).transpose()?;
+            let (metal, metal_hex) = match c.metal {
+                Some(Fill::Zone(z)) => (Some(zone_id(z, label)?), None),
+                Some(Fill::Fixed(hex)) => (None, Some(hex.as_str())),
+                None => (None, None),
+            };
+            sqlx::query(
+                "INSERT INTO components
+                     (template_id, position, label, kind, at, length, end_style, half, count,
+                      split_at, part_zone_id, part_b_zone_id, metal_zone_id, metal_hex)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(template_id)
+            .bind(position as i64)
+            .bind(label)
+            .bind(c.kind)
+            .bind(placed.at)
+            .bind(c.length)
+            .bind(c.end_style)
+            .bind(c.half)
+            .bind(c.count)
+            .bind(c.split_at)
+            .bind(part)
+            .bind(part_b)
+            .bind(metal)
+            .bind(metal_hex)
+            .execute(&mut *tx)
+            .await?;
+        }
     }
 
     for (position, piece) in template.pieces.iter().enumerate() {
@@ -1118,13 +1431,22 @@ mod tests {
         let db = seeded().await;
         let saved = template_named(&db, "Leash: two tone").await;
 
-        // Turn it back into a single color leash under a new name.
+        // Turn it back into a single color leash under a new name, and add
+        // a custom shape on top of the components.
         let mut changed = saved.item.clone();
         changed.name = "Leash: plain".into();
         changed.zones.retain(|z| z.name != "Tip");
-        changed
-            .pieces
-            .retain(|p| p.fill != Fill::Zone("Tip".into()));
+        let build = changed.build.as_mut().unwrap();
+        build.components.retain(|p| p.label != "Tip");
+        changed.pieces.push(Piece::new(
+            "Tag",
+            Shape::Circle {
+                cx: 40,
+                cy: 40,
+                r: 8,
+            },
+            Fill::Zone("Hardware".into()),
+        ));
         db.update_template(saved.id, &changed).await.unwrap();
 
         assert_eq!(db.get_template(saved.id).await.unwrap().item, changed);
@@ -1137,6 +1459,12 @@ mod tests {
                 .sum::<i64>()
                 - 1
         );
+        let components: usize = demo::templates()
+            .iter()
+            .map(|t| t.build.as_ref().map_or(0, |b| b.components.len()))
+            .sum();
+        assert_eq!(count(&db, "components").await, components as i64 - 1);
+        assert_eq!(count(&db, "pieces").await, 1, "just the custom one");
     }
 
     #[tokio::test]
@@ -1147,6 +1475,8 @@ mod tests {
         }
         assert_eq!(count(&db, "zones").await, 0);
         assert_eq!(count(&db, "pieces").await, 0);
+        assert_eq!(count(&db, "builds").await, 0);
+        assert_eq!(count(&db, "components").await, 0);
         assert_eq!(count(&db, "palettes").await, 2, "palettes stay");
         assert!(matches!(
             db.delete_template(TemplateId(1)).await,
@@ -1227,13 +1557,24 @@ mod tests {
             "\"Strap\" takes its colors from \"Leather\", which doesn't exist."
         );
 
-        let mut t = demo::templates().remove(1);
+        let mut t = crate::fixtures::leash();
         t.name = "New one".into();
         t.pieces[0].fill = Fill::Zone("Keeper".into());
         let err = db.create_template(&t).await.unwrap_err();
         assert_eq!(
             err.to_string(),
             "\"Clip\" uses the part \"Keeper\", which doesn't exist."
+        );
+
+        // The same for a component.
+        let mut t = demo::templates().remove(1);
+        t.name = "Another one".into();
+        let tip = &mut t.build.as_mut().unwrap().components[1];
+        tip.component.part_names_mut()[0].replace_range(.., "Keeper");
+        let err = db.create_template(&t).await.unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "\"Tip\" uses the part \"Keeper\", which doesn't exist."
         );
 
         // The template row inserted before the error was rolled back too.
@@ -1376,6 +1717,15 @@ mod tests {
         assert!(refused("INSERT INTO pieces (template_id, position, shape, x, y, w, h, fixed_hex) VALUES (1, 99, 'rounded_rect', 0, 0, 9, 9, '#000000')").await);
         assert!(refused("INSERT INTO pieces (template_id, position, shape, x, y, w, h, side, r, fixed_hex) VALUES (1, 99, 'clipped', 0, 0, 9, 9, 'top', 2, '#000000')").await);
         assert!(refused("INSERT INTO pieces (template_id, position, shape, x, y, w, h, fixed_hex, ring) VALUES (1, 99, 'rect', 0, 0, 9, 9, '#000000', 0)").await);
+        // Components (M4e-3) have what their kind needs; hardware is a part
+        // or a fixed color, never both; a split strap has a second part.
+        assert!(refused("INSERT INTO components (template_id, position, kind, at, end_style, part_zone_id) VALUES (1, 99, 'strap', 0, 'square', 1)").await, "strap without length");
+        assert!(refused("INSERT INTO components (template_id, position, kind, at, length, end_style, part_zone_id, split_at) VALUES (1, 99, 'strap', 0, 9, 'square', 1, 4)").await, "split without part B");
+        assert!(refused("INSERT INTO components (template_id, position, kind, at) VALUES (1, 99, 'rivet', 0)").await, "rivet without hardware");
+        assert!(refused("INSERT INTO components (template_id, position, kind, at, metal_zone_id, metal_hex) VALUES (1, 99, 'rivet', 0, 1, '#000000')").await, "both");
+        assert!(refused("INSERT INTO components (template_id, position, kind, at, count) VALUES (1, 99, 'teapot', 0, 3)").await, "unknown kind");
+        assert!(!refused("INSERT INTO components (template_id, position, kind, at, count) VALUES (1, 99, 'hole_row', 0, 3)").await);
+        assert!(refused("INSERT INTO builds (template_id, strap_width, axis, origin_x, origin_y) VALUES (2, '7/8', 'vertical', 0, 0)").await, "not a standard width");
         assert!(!refused("INSERT INTO pieces (template_id, position, shape, x, y, w, h, r, fixed_hex, ring) VALUES (1, 98, 'clipped', 0, 0, 9, 9, 2, '#000000', 3)").await);
 
         // A piece can't borrow a zone from another template (two-column FK).

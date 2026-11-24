@@ -64,9 +64,9 @@ pub fn palettes() -> Vec<Palette> {
     ]
 }
 
-/// The starters (see `starters.rs`) with the example palettes: three drawn
-/// shape by shape (M4a), then four built from components at a strap width
-/// (M4e), including the two Fi-compatible collars.
+/// The starters (see `starters.rs`) with the example palettes: six
+/// templates built from components at a strap width, including the two
+/// Fi-compatible collars. Their order sets their ids in a new database.
 pub fn templates() -> Vec<Template> {
     [
         (
@@ -90,11 +90,6 @@ pub fn templates() -> Vec<Template> {
             Starter::FiQuickReleaseCollar,
             "Fi collar: quick release",
             StrapWidth::W1,
-        ),
-        (
-            Starter::LeashWithHandle,
-            "Leash: with handle",
-            StrapWidth::W5_8,
         ),
     ]
     .into_iter()
