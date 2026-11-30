@@ -611,6 +611,42 @@ component tray.
   drawn on top. Saved at once, like the width, then the tray and dragging
   work as on the examples.
 
+## Components only, and the maker's own components (M4g)
+
+**Decided (Katiana, 2026-11-30):** templates are built only from
+components; anything the built-ins don't cover, the maker draws as her own
+component from shapes. Her answers: her own components **scale with the
+strap** (drawn at one width; placed at another, scaled by the ratio, like
+the built-ins); her existing shape-only templates are **rebuilt as new
+copies** next to the originals (she compares and deletes the old ones);
+"Custom shapes" leave templates and Ungroup becomes "Copy into my own
+component"; all before M5. Known limit: one strap per template (a
+harness later would need several).
+
+### M4g-1: component designs are small templates
+
+- **Stored as a template** plus a row in `component_designs` (migration
+  0005: which templates are designs, and the strap width each is drawn
+  at). The design's parts are its **color slots** (on a template, each slot
+  is filled by one of the template's parts, M4g-2); its pieces are its
+  shapes. So the editor, shapes table, live preview, drag layer and all the
+  checks are reused unchanged; only the address (`/components/{id}`), a few
+  labels and a reference strap differ. The lists keep them apart
+  (`list_templates` excludes designs, `list_designs`).
+- **The canvas centre is the anchor**: it sits on the strap's middle line
+  at the place along the strap. The editor draws the strap at the design's
+  width as a grey band through it, and a dashed line across at the anchor
+  (`designs::reference_svg`, never part of the design).
+- **A new design** gets a canvas of 10 × 5 strap widths, a slot "Main"
+  offering the strap palette, and a keeper-sized shape on the anchor, so it
+  starts ready rather than empty.
+- Templates and components share one name space (one table, NOCASE
+  unique), so a clash says "template or component".
+- Checked: migration 0005 on a copy of the real database (every page
+  loads); in Firefox, a new design, changed to a triangle and dragged with
+  the live preview keeping the reference strap, saved, listed under
+  Components and not under Templates.
+
 ## Respecting other people's work
 
 The app was inspired by one company's tool, but the repo contains no

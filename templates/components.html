@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Components{% endblock %}
+{% block content %}
+<div class="page-head">
+  <hgroup>
+    <h1>Components</h1>
+    <p>Your own components, drawn from shapes: place them on any template's
+      strap next to the built-in ones (keeper, nameplate, Fi mount…).</p>
+  </hgroup>
+</div>
+
+<article id="new-component">
+  <header><strong>New component</strong></header>
+  {% include "form_errors.html" %}
+  <form method="post" action="/components" class="grid">
+    <label>Name <input type="text" name="name" value="{{ name }}" placeholder="e.g. Triangle keeper" required></label>
+    <label>Drawn at strap width
+      <select name="strap_width">{% for o in widths %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></label>
+    <button type="submit">Create and draw it</button>
+  </form>
+</article>
+
+{% if cards.is_empty() %}
+<p><em>No components of your own yet.</em></p>
+{% endif %}
+<div class="template-grid">
+  {% for card in cards %}
+  <article class="template-card">
+    <header>
+      <a href="{{ card.href }}"><strong>{{ card.name }}</strong></a>
+      <small>at {{ card.width }}</small>
+      {% if card.problems > 0 %}<span class="badge draft">Draft · {{ card.problems }} to fix</span>{% endif %}
+    </header>
+    <div class="drawing">{{ card.svg|safe }}</div>
+  </article>
+  {% endfor %}
+</div>
+{% endblock %}

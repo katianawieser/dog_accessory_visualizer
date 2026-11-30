@@ -13,6 +13,7 @@ pub mod component_rows;
 pub mod components;
 pub mod db;
 pub mod demo;
+pub mod designs;
 pub mod editing;
 #[cfg(test)]
 pub mod fixtures;

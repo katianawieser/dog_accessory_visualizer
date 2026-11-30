@@ -37,7 +37,7 @@
 </ul>
 <div id="live-problems" data-live>
   {% if drawing.problems.is_empty() %}
-  <p class="ok">✓ Ready: customers will be able to use this template.</p>
+  <p class="ok">✓ {{ drawing.ready }}</p>
   {% else %}
   <article class="problems-box">
     <header><strong>To fix before customers can use it</strong></header>

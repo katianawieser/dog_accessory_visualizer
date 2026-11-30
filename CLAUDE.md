@@ -326,6 +326,33 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   `add_component=kind` on POST /strap starts the strap and adds the
   component in one save (→ `#comp-1`). 174 tests.
 
+- **M4g plan (Katiana, 2026-11-30): templates use ONLY components; makers
+  design their own components from shapes.** Her answers: own designs
+  SCALE with the strap (drawn at one width, k = width/design width);
+  existing shape-only templates are REBUILT AS NEW COPIES next to the
+  originals (she deletes the old ones; her triangle "Fi Kepper" becomes a
+  custom component); "Custom shapes" leave templates and Ungroup becomes
+  "Copy into my own component"; all BEFORE M5. Steps: M4g-1 component
+  designs (pages, storage, editor), M4g-2 designs in the tray (slot → part),
+  M4g-3 rebuild her templates + remove custom shapes from templates. Known
+  limit: one strap per template (a harness later needs several).
+
+- **M4g-1 done:** migration 0005 `component_designs (template_id PK →
+  templates, strap_width)`: a design IS a template (zones = color slots,
+  pieces = shapes, canvas centre = anchor on the strap's middle line).
+  db: `insert_template` (shared), `create_design`, `design_width` (None =
+  template), `set_design_width`, `list_designs`; `load_templates(only,
+  designs: Option<bool>)`, `list_templates` excludes designs; duplicate
+  names say "template or component". `src/designs.rs` (pure): `anchor`,
+  `new_design` (10w×5w, slot "Main", keeper-sized shape), `reference_svg`,
+  `with_underlay`. Web: `web/designs.rs` (/components list+create,
+  /components/{id}/width), editor reused via `place_of(state, id)` →
+  `base` URL + design width (EditPage `base`, `design`; Drawing `ready`
+  text, reference underlay); /components/{id}/{settings,parts,shapes,
+  shapes/preview,delete} → templates handlers; /strap refuses designs.
+  Nav "Components". 177 tests. Checked on a copy of her db + Firefox
+  (`ff/design.py`).
+
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking
 Claude to recolor the brand's product photos with colors from its chart.

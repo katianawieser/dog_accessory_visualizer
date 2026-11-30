@@ -695,7 +695,11 @@ async fn new_template_mistakes_are_shown_back() {
     )
     .await;
     assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(reply.html.contains("There&#39;s already a template called"));
+    assert!(
+        reply
+            .html
+            .contains("There&#39;s already a template or component called")
+    );
 }
 
 #[tokio::test]
@@ -1450,4 +1454,79 @@ async fn the_tray_works_on_a_template_without_a_strap() {
         .status,
         StatusCode::BAD_REQUEST
     );
+}
+
+// --- Component designs (M4g-1) ---
+
+#[tokio::test]
+async fn designing_a_component() {
+    let (app, db) = setup().await;
+    let page = get(&app, "/components").await.html;
+    assert!(page.contains("No components of your own yet."));
+
+    // Mistakes are shown back; a name is needed.
+    let reply = post(&app, "/components", "name=&strap_width=5%2F8").await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(reply.html.contains("Give the component a name."));
+
+    let reply = post(&app, "/components", "name=Triangle+keeper&strap_width=1").await;
+    assert_eq!(reply.location, Some(format!("/components/{NEXT_ID}")));
+    let id = TemplateId(NEXT_ID);
+    assert_eq!(
+        db.design_width(id).await.unwrap(),
+        Some(crate::components::StrapWidth::W1)
+    );
+
+    // Its editor: the template editor in design mode.
+    let page = get(&app, &format!("/components/{NEXT_ID}")).await.html;
+    assert!(page.contains("Color slots"));
+    assert!(page.contains(r#"<g class="reference""#));
+    assert!(page.contains(&format!(r#"action="/components/{NEXT_ID}/parts""#)));
+    assert!(page.contains("this component can be placed on templates"));
+    assert!(!page.contains("Start with a strap"));
+    assert!(!page.contains("Duplicate</a>"));
+
+    // Its forms come back to it.
+    let uri = format!("/components/{NEXT_ID}/settings");
+    let reply = post(&app, &uri, "name=Tri+keeper&width=200&height=100").await;
+    assert_eq!(reply.location, Some(format!("/components/{NEXT_ID}")));
+    let uri = format!("/components/{NEXT_ID}/width");
+    let reply = post(&app, &uri, "strap_width=3%2F8").await;
+    assert_eq!(
+        reply.location,
+        Some(format!("/components/{NEXT_ID}#design"))
+    );
+    let uri = format!("/templates/{NEXT_ID}/strap");
+    assert_eq!(
+        post(&app, &uri, "strap_width=1&axis=horizontal&length=300&part=")
+            .await
+            .status,
+        StatusCode::BAD_REQUEST,
+        "a design never gets a strap"
+    );
+
+    // Listed with the components, not the templates.
+    let components = get(&app, "/components").await.html;
+    assert!(components.contains("Tri keeper") && components.contains("at 3/8"));
+    assert!(!get(&app, "/templates").await.html.contains("Tri keeper"));
+    assert!(
+        db.list_templates()
+            .await
+            .unwrap()
+            .iter()
+            .all(|t| t.id != id)
+    );
+
+    // A repeated name is explained.
+    let reply = post(&app, "/components", "name=tri+KEEPER&strap_width=1").await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        reply
+            .html
+            .contains("There&#39;s already a template or component called")
+    );
+
+    let reply = post(&app, &format!("/components/{NEXT_ID}/delete"), "").await;
+    assert_eq!(reply.location, Some("/components".into()));
+    assert_eq!(db.design_width(id).await.unwrap(), None);
 }

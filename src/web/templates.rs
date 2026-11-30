@@ -40,6 +40,7 @@ use crate::component_rows::{
 };
 use crate::components::{self, Axis, Build, StrapWidth};
 use crate::db::DbError;
+use crate::designs;
 use crate::editing::{
     FIXED, FIXED_USES, PartRow, PieceRow, SHAPES, SIDES, add_row, apply_parts, duplicate_row,
     move_row, part_fill, pieces_using, row_of_each_piece,
@@ -502,6 +503,9 @@ struct Drawing {
     /// Built templates only (else None): what the drag layer (M4f-2) needs
     /// to move a component along the strap.
     build: Option<DrawnBuild>,
+    /// What "no problems" means here: customers can use a template; a
+    /// component design can be placed on templates.
+    ready: &'static str,
 }
 
 /// A built drawing's data for the editor script, as attribute values.
@@ -529,12 +533,20 @@ impl Drawing {
     /// build's shapes are drawn first and have no row (-1).
     /// `components`: for each drawn component, its row in the form (None:
     /// the saved components, one row each).
+    /// `design`: for a component design, the strap width it's drawn at (the
+    /// reference strap is drawn behind it).
     fn new(
         template: &Product,
         palettes: &[Palette],
         rows: &[usize],
         components: Option<Vec<usize>>,
+        design: Option<StrapWidth>,
     ) -> Drawing {
+        let mut preview = preview(template, palettes);
+        if let Some(width) = design {
+            preview.svg =
+                designs::with_underlay(&preview.svg, &designs::reference_svg(template, width));
+        }
         let built = std::iter::repeat_n("-1".to_string(), template.built_count());
         let build = template.build.as_ref().map(|b| DrawnBuild {
             axis: match b.axis {
@@ -551,7 +563,12 @@ impl Drawing {
         });
         Drawing {
             build,
-            preview: preview(template, palettes),
+            ready: if design.is_some() {
+                "Ready: this component can be placed on templates."
+            } else {
+                "Ready: customers will be able to use this template."
+            },
+            preview,
             rows: built
                 .chain(rows.iter().map(ToString::to_string))
                 .collect::<Vec<_>>()
@@ -569,6 +586,11 @@ impl Drawing {
 #[template(path = "template_edit.html")]
 struct EditPage {
     id: i64,
+    /// Where this page and its forms live: `/templates/3`, or
+    /// `/components/9` for a component design (M4g).
+    base: String,
+    /// A component design: the strap width choices it can be drawn at.
+    design: Option<Vec<OptionView>>,
     name: String,
     /// The saved template has problems.
     draft: bool,
@@ -787,6 +809,19 @@ struct KeptPieces {
     unsaved: Option<Product>,
 }
 
+/// Where template `id`'s editor lives, and for a component design the strap
+/// width it's drawn at. The same editor serves both; only the address and a
+/// few labels differ.
+async fn place_of(
+    state: &AppState,
+    id: TemplateId,
+) -> Result<(String, Option<StrapWidth>), AppError> {
+    Ok(match state.db.design_width(id).await? {
+        Some(width) => (format!("/components/{}", id.0), Some(width)),
+        None => (format!("/templates/{}", id.0), None),
+    })
+}
+
 async fn edit_page(
     state: &AppState,
     id: TemplateId,
@@ -795,6 +830,7 @@ async fn edit_page(
 ) -> Result<Response, AppError> {
     let saved = state.db.get_template(id).await?;
     let template = &saved.item;
+    let (base, design) = place_of(state, id).await?;
     let palettes = all_palettes(state).await?;
     let names: Vec<&str> = palettes.iter().map(|p| p.name.as_str()).collect();
 
@@ -856,6 +892,7 @@ async fn edit_page(
                 &palettes,
                 &row_of_each_piece(&piece_rows),
                 drawn_components,
+                design,
             )),
         },
         None => LivePanel {
@@ -866,6 +903,7 @@ async fn edit_page(
                 &palettes,
                 &(0..template.pieces.len()).collect::<Vec<_>>(),
                 None,
+                design,
             )),
         },
     };
@@ -878,10 +916,19 @@ async fn edit_page(
             name: template.name.clone(),
             draft: !template.problems(&palettes).is_empty(),
             live,
-            strap_start: template
-                .build
-                .is_none()
+            strap_start: (template.build.is_none() && design.is_none())
                 .then(|| StrapStartView::of(template, kept.strap)),
+            design: design.map(|width| {
+                StrapWidth::ALL
+                    .iter()
+                    .map(|w| OptionView {
+                        value: w.key().into(),
+                        label: w.label(),
+                        selected: *w == width,
+                    })
+                    .collect()
+            }),
+            base,
             build,
             settings,
             settings_errors,
@@ -931,7 +978,10 @@ pub async fn settings(
     if errors.is_empty() {
         template.name = fields.name.clone();
         match state.db.update_template(id, &template).await {
-            Ok(()) => return Ok(Redirect::to(&format!("/templates/{}", id.0)).into_response()),
+            Ok(()) => {
+                let (base, _) = place_of(&state, id).await?;
+                return Ok(Redirect::to(&base).into_response());
+            }
             Err(e) => errors.push(form_problem(e)?),
         }
     }
@@ -955,7 +1005,8 @@ pub async fn parts(
     let errors = match apply_parts(&template, &rows, &palettes) {
         Ok(changed) => match state.db.update_template(id, &changed).await {
             Ok(()) => {
-                return Ok(Redirect::to(&format!("/templates/{}#parts", id.0)).into_response());
+                let (base, _) = place_of(&state, id).await?;
+                return Ok(Redirect::to(&format!("{base}#parts")).into_response());
             }
             Err(e) => vec![form_problem(e)?],
         },
@@ -1011,7 +1062,8 @@ pub async fn shapes(
     let (errors, unsaved) = match apply_drawing(&template, components.as_deref(), &rows) {
         Ok(changed) if save => match state.db.update_template(id, &changed).await {
             Ok(()) => {
-                return Ok(Redirect::to(&format!("/templates/{}#shapes", id.0)).into_response());
+                let (base, _) = place_of(&state, id).await?;
+                return Ok(Redirect::to(&format!("{base}#shapes")).into_response());
             }
             Err(e) => (vec![form_problem(e)?], None),
         },
@@ -1047,6 +1099,7 @@ pub async fn shapes_preview(
     Form(pairs): Form<Vec<(String, String)>>,
 ) -> Result<Response, AppError> {
     let template = state.db.get_template(TemplateId(id)).await?.item;
+    let (_, design) = place_of(&state, TemplateId(id)).await?;
     let palettes = all_palettes(&state).await?;
     let form = FormData::new(pairs);
     let rows = form.piece_rows();
@@ -1060,6 +1113,7 @@ pub async fn shapes_preview(
                 &palettes,
                 &row_of_each_piece(&rows),
                 components.as_deref().map(row_of_each_component),
+                design,
             )),
         },
         Err(errors) => LivePanel {
@@ -1116,7 +1170,8 @@ pub async fn start_strap(
     else {
         return Err(AppError::BadRequest);
     };
-    if template.build.is_some() {
+    // Already built, or a component design (which never has a strap).
+    if template.build.is_some() || state.db.design_width(id).await?.is_some() {
         return Err(AppError::BadRequest);
     }
     let errors = match size(&fields.length, "strap length") {
@@ -1165,8 +1220,14 @@ pub async fn delete(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Response, AppError> {
+    let (_, design) = place_of(&state, TemplateId(id)).await?;
     state.db.delete_template(TemplateId(id)).await?;
-    Ok(Redirect::to("/templates").into_response())
+    let list = if design.is_some() {
+        "/components"
+    } else {
+        "/templates"
+    };
+    Ok(Redirect::to(list).into_response())
 }
 
 #[cfg(test)]

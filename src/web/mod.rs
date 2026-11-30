@@ -20,6 +20,7 @@
 //!   it holds no rules, it sends the form to a Rust endpoint and shows the
 //!   HTML that comes back.
 
+mod designs;
 pub mod forms;
 mod palettes;
 mod photos;
@@ -78,6 +79,18 @@ pub fn router(state: AppState) -> Router {
             post(templates::shapes_preview),
         )
         .route("/templates/{id}/delete", post(templates::delete))
+        // Component designs (M4g): the template editor in design mode.
+        .route("/components", get(designs::list).post(designs::create))
+        .route("/components/{id}", get(templates::edit))
+        .route("/components/{id}/settings", post(templates::settings))
+        .route("/components/{id}/parts", post(templates::parts))
+        .route("/components/{id}/shapes", post(templates::shapes))
+        .route(
+            "/components/{id}/shapes/preview",
+            post(templates::shapes_preview),
+        )
+        .route("/components/{id}/width", post(designs::width))
+        .route("/components/{id}/delete", post(templates::delete))
         .route("/palettes", get(palettes::list).post(palettes::create))
         .route("/palettes/{id}", get(palettes::show))
         .route("/palettes/{id}/rename", post(palettes::rename))

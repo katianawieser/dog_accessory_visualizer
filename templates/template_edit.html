@@ -2,7 +2,7 @@
 {% block title %}{{ name }}{% endblock %}
 {% block scripts %}<script src="/static/editor.js" defer></script>{% endblock %}
 {% block content %}
-<nav aria-label="breadcrumb"><ul><li><a href="/templates">Templates</a></li><li>{{ name }}</li></ul></nav>
+<nav aria-label="breadcrumb"><ul><li>{% if design.is_some() %}<a href="/components">Components</a>{% else %}<a href="/templates">Templates</a>{% endif %}</li><li>{{ name }}</li></ul></nav>
 <h1>{{ name }} {% if draft %}<span class="badge draft">Draft</span>{% endif %}</h1>
 
 <div class="editor">
@@ -28,7 +28,7 @@
       <header><strong>Name and canvas</strong></header>
       {% let errors = settings_errors %}
       {% include "form_errors.html" %}
-      <form method="post" action="/templates/{{ id }}/settings">
+      <form method="post" action="{{ base }}/settings">
         <label>Name <input type="text" name="name" value="{{ settings.name }}" required></label>
         <div class="grid">
           <label>Width <input type="number" name="width" value="{{ settings.width }}" min="1" max="5000" inputmode="numeric"></label>
@@ -38,6 +38,24 @@
       </form>
     </article>
 
+    {% if let Some(widths) = design %}
+    <article id="design">
+      <header><strong>Your component</strong></header>
+      <p><small>Draw it around the dashed line: that point sits on the
+        strap's middle, at the place along the strap you choose on a
+        template. The grey band is the strap at the width below. On a template
+        with another strap width, the whole component is scaled to match.
+        Each part below is a <em>color slot</em>: on a template you choose
+        which of its parts fills it.</small></p>
+      <form method="post" action="{{ base }}/width" class="inline-form">
+        <label class="sr-only" for="design-width">Drawn at strap width</label>
+        <select name="strap_width" id="design-width">
+          {% for o in widths %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
+        </select>
+        <button type="submit" class="secondary">Change width</button>
+      </form>
+    </article>
+    {% endif %}
     {% if let Some(start) = strap_start %}
     <article id="components">
       <header><strong>Strap and components</strong></header>
@@ -48,7 +66,7 @@
         components replace).</small></p>
       {% let errors = start.errors %}
       {% include "form_errors.html" %}
-      <form method="post" action="/templates/{{ id }}/strap">
+      <form method="post" action="{{ base }}/strap">
         <div class="grid">
           <label>Strap width
             <select name="strap_width">{% for o in start.widths %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></label>
@@ -73,7 +91,7 @@
     {% if let Some(build) = build %}
     <article id="components">
       <header><strong>Strap and components</strong></header>
-      <form method="post" action="/templates/{{ id }}/width" class="inline-form">
+      <form method="post" action="{{ base }}/width" class="inline-form">
         <label class="sr-only" for="strap-width">Strap width</label>
         <select name="strap_width" id="strap-width">
           {% for o in build.widths %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
@@ -141,7 +159,7 @@
           {% endif %}
           {% if c.removable %}
           <div class="piece-actions">
-            <button type="submit" form="shapes-form" name="ungroup" value="{{ i }}" formaction="/templates/{{ id }}/shapes#piece-{{ piece_count }}" class="small secondary outline" title="Turn it into custom shapes you can change one by one. They stop following the strap width.">Ungroup</button>
+            <button type="submit" form="shapes-form" name="ungroup" value="{{ i }}" formaction="{{ base }}/shapes#piece-{{ piece_count }}" class="small secondary outline" title="Turn it into custom shapes you can change one by one. They stop following the strap width.">Ungroup</button>
             <label class="remove"><input type="checkbox" name="comp_remove_{{ i }}"{% if c.row.remove %} checked{% endif %} form="shapes-form"> Remove</label>
           </div>
           {% endif %}
@@ -151,7 +169,7 @@
       <div class="tray" role="group" aria-label="Add a component">
         <small>Add to the strap:</small>
         {% for (key, label) in build.tray %}
-        <button type="submit" form="shapes-form" name="add_component" value="{{ key }}" formaction="/templates/{{ id }}/shapes#comp-{{ build.components.len() }}" class="small secondary outline">+ {{ label }}</button>
+        <button type="submit" form="shapes-form" name="add_component" value="{{ key }}" formaction="{{ base }}/shapes#comp-{{ build.components.len() }}" class="small secondary outline">+ {{ label }}</button>
         {% endfor %}
       </div>
       <p><small>A new component takes the strap's part (metal: the hardware
@@ -161,13 +179,13 @@
     {% endif %}
 
     <article id="parts">
-      <header><strong>Parts the customer colors</strong></header>
+      <header><strong>{% if design.is_some() %}Color slots{% else %}Parts the customer colors{% endif %}</strong></header>
       <p><small>Each part offers the colors of one palette. Shapes that share a
         part always match (a clip, D-ring and rivets as one "Hardware" part).
         Renaming a part renames it on its shapes too.</small></p>
       {% let errors = parts_errors %}
       {% include "form_errors.html" %}
-      <form method="post" action="/templates/{{ id }}/parts">
+      <form method="post" action="{{ base }}/parts">
         <input type="hidden" name="part_count" value="{{ part_count }}">
         {# One row per part, small labelled boxes that wrap (like the shapes),
            so the form never squeezes its boxes too thin to read. #}
@@ -207,7 +225,7 @@
         find its row. Nothing is saved until you press “Save drawing”, which also saves the components.</small></p>
       {% let errors = pieces_errors %}
       {% include "form_errors.html" %}
-      <form method="post" action="/templates/{{ id }}/shapes#shapes" id="shapes-form" class="shapes-form" data-preview="/templates/{{ id }}/shapes/preview">
+      <form method="post" action="{{ base }}/shapes#shapes" id="shapes-form" class="shapes-form" data-preview="{{ base }}/shapes/preview">
         {# Enter in a box presses the first button of a form. This one comes
            first, so Enter saves (not "move the first shape up"). It's off
            screen rather than hidden: a hidden button isn't pressed. #}
@@ -239,9 +257,9 @@
               <label class="f num{% if !p.row.uses("r") %} unused{% endif %}" data-field="r">Radius <input type="number" name="piece_r_{{ i }}" value="{{ p.row.r }}" min="0" max="5000" inputmode="numeric"></label>
               <label class="f num" title="Draw as an outline this thick (a D-ring, a buckle frame). Empty: filled.">Ring <input type="number" name="piece_ring_{{ i }}" value="{{ p.row.ring }}" min="1" max="5000" inputmode="numeric" placeholder="–"></label>
               <div class="piece-actions">
-                {% if p.can_up %}<button type="submit" name="move" value="up:{{ i }}" formaction="/templates/{{ id }}/shapes#piece-{{ i - 1 }}" class="small secondary outline" aria-label="Move {{ p.row.label }} up" title="Move up (drawn earlier, underneath)">↑</button>{% endif %}
-                {% if p.can_down %}<button type="submit" name="move" value="down:{{ i }}" formaction="/templates/{{ id }}/shapes#piece-{{ i + 1 }}" class="small secondary outline" aria-label="Move {{ p.row.label }} down" title="Move down (drawn later, on top)">↓</button>{% endif %}
-                <button type="submit" name="duplicate" value="{{ i }}" formaction="/templates/{{ id }}/shapes#piece-{{ i + 1 }}" class="small secondary outline" aria-label="Duplicate {{ p.row.label }}" title="Duplicate (Cmd/Ctrl+C, then V)">⧉</button>
+                {% if p.can_up %}<button type="submit" name="move" value="up:{{ i }}" formaction="{{ base }}/shapes#piece-{{ i - 1 }}" class="small secondary outline" aria-label="Move {{ p.row.label }} up" title="Move up (drawn earlier, underneath)">↑</button>{% endif %}
+                {% if p.can_down %}<button type="submit" name="move" value="down:{{ i }}" formaction="{{ base }}/shapes#piece-{{ i + 1 }}" class="small secondary outline" aria-label="Move {{ p.row.label }} down" title="Move down (drawn later, on top)">↓</button>{% endif %}
+                <button type="submit" name="duplicate" value="{{ i }}" formaction="{{ base }}/shapes#piece-{{ i + 1 }}" class="small secondary outline" aria-label="Duplicate {{ p.row.label }}" title="Duplicate (Cmd/Ctrl+C, then V)">⧉</button>
                 <label class="remove"><input type="checkbox" name="piece_remove_{{ i }}"{% if p.row.remove %} checked{% endif %}> Remove</label>
               </div>
             </div>
@@ -250,9 +268,9 @@
         </ol>
         {% if pieces.is_empty() %}<p><em>No shapes yet. Add one to start drawing.</em></p>{% endif %}
         <div class="actions">
-          <button type="submit" name="action" value="add" formaction="/templates/{{ id }}/shapes#piece-{{ piece_count }}" class="secondary outline">+ Add a shape</button>
+          <button type="submit" name="action" value="add" formaction="{{ base }}/shapes#piece-{{ piece_count }}" class="secondary outline">+ Add a shape</button>
           <button type="submit" name="action" value="save">Save drawing</button>
-          <button type="submit" name="action" value="preview" formaction="/templates/{{ id }}/shapes#preview" class="secondary preview-button">Preview</button>
+          <button type="submit" name="action" value="preview" formaction="{{ base }}/shapes#preview" class="secondary preview-button">Preview</button>
         </div>
       </form>
     </article>
@@ -260,9 +278,9 @@
 </div>
 
 <div class="actions">
-  <a href="/templates/new?from={{ id }}" role="button" class="secondary outline">Duplicate</a>
-  <form method="post" action="/templates/{{ id }}/delete" onsubmit="return confirm('Delete this template?')">
-    <button type="submit" class="danger outline">Delete template</button>
+  {% if design.is_none() %}<a href="/templates/new?from={{ id }}" role="button" class="secondary outline">Duplicate</a>{% endif %}
+  <form method="post" action="{{ base }}/delete" onsubmit="return confirm('Delete this {% if design.is_some() %}component{% else %}template{% endif %}?')">
+    <button type="submit" class="danger outline">Delete {% if design.is_some() %}component{% else %}template{% endif %}</button>
   </form>
 </div>
 {% endblock %}

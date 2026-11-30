@@ -219,3 +219,7 @@ li.part-row select { padding-right: 1.8rem; background-position: center right 0.
 
 /* Built templates (M4e-3) */
 #live-drawing path[data-component] { cursor: default; }
+
+/* Component designs (M4g): the reference strap behind a design. */
+svg .reference rect { fill: #d9d4ca; fill-opacity: 0.6; stroke: #b5afa3; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+svg .reference line { stroke: var(--pico-primary); stroke-width: 1px; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }

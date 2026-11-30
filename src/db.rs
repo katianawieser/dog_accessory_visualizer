@@ -920,42 +920,101 @@ impl Repository {
 
     /// A new template with its zones and pieces, all or nothing.
     pub async fn create_template(&self, template: &Template) -> Result<TemplateId> {
-        let name = template_name(template)?;
         let mut tx = self.pool.begin().await?;
-        let id: i64 = sqlx::query_scalar(
-            "INSERT INTO templates (name, width, height) VALUES (?, ?, ?) RETURNING id",
-        )
-        .bind(name)
-        .bind(template.width)
-        .bind(template.height)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|e| duplicate(e, "template", name))?;
-        insert_parts(&mut tx, id, template).await?;
+        let id = insert_template(&mut tx, template).await?;
         tx.commit().await?;
         Ok(TemplateId(id))
     }
 
+    /// A new component design (M4g): a template drawn at `width`, all or
+    /// nothing. See migration 0005.
+    pub async fn create_design(&self, design: &Template, width: StrapWidth) -> Result<TemplateId> {
+        let mut tx = self.pool.begin().await?;
+        let id = insert_template(&mut tx, design).await?;
+        sqlx::query("INSERT INTO component_designs (template_id, strap_width) VALUES (?, ?)")
+            .bind(id)
+            .bind(width.to_sql())
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(TemplateId(id))
+    }
+
+    /// The strap width a component design is drawn at; None when `id` is a
+    /// template, not a design.
+    pub async fn design_width(&self, id: TemplateId) -> Result<Option<StrapWidth>> {
+        let width: Option<String> =
+            sqlx::query_scalar("SELECT strap_width FROM component_designs WHERE template_id = ?")
+                .bind(id.0)
+                .fetch_optional(&self.pool)
+                .await?;
+        width.map(|w| StrapWidth::from_sql(&w)).transpose()
+    }
+
+    /// Draw a design at another strap width (its shapes stay as they are).
+    pub async fn set_design_width(&self, id: TemplateId, width: StrapWidth) -> Result<()> {
+        let done =
+            sqlx::query("UPDATE component_designs SET strap_width = ? WHERE template_id = ?")
+                .bind(width.to_sql())
+                .bind(id.0)
+                .execute(&self.pool)
+                .await?;
+        if done.rows_affected() == 0 {
+            return Err(DbError::NotFound {
+                what: "component design",
+                id: id.0,
+            });
+        }
+        Ok(())
+    }
+
+    /// A template or a component design.
     pub async fn get_template(&self, id: TemplateId) -> Result<Saved<TemplateId, Template>> {
-        exactly_one(self.load_templates(Some(id)).await?, "template", id.0)
+        exactly_one(self.load_templates(Some(id), None).await?, "template", id.0)
     }
 
-    /// All templates, by name.
+    /// All templates (not component designs), by name.
     pub async fn list_templates(&self) -> Result<Vec<Saved<TemplateId, Template>>> {
-        self.load_templates(None).await
+        self.load_templates(None, Some(false)).await
     }
 
+    /// All component designs, by name, with the width each is drawn at.
+    pub async fn list_designs(&self) -> Result<Vec<(Saved<TemplateId, Template>, StrapWidth)>> {
+        let designs = self.load_templates(None, Some(true)).await?;
+        let widths: Vec<(i64, String)> =
+            sqlx::query_as("SELECT template_id, strap_width FROM component_designs")
+                .fetch_all(&self.pool)
+                .await?;
+        designs
+            .into_iter()
+            .map(|saved| {
+                let width = widths
+                    .iter()
+                    .find(|(id, _)| *id == saved.id.0)
+                    .ok_or_else(|| DbError::Corrupt("design without a width".into()))?;
+                Ok((saved, StrapWidth::from_sql(&width.1)?))
+            })
+            .collect()
+    }
+
+    /// `designs`: Some(true) only component designs, Some(false) only
+    /// templates, None both.
     async fn load_templates(
         &self,
         only: Option<TemplateId>,
+        designs: Option<bool>,
     ) -> Result<Vec<Saved<TemplateId, Template>>> {
         let only = only.map(|id| id.0);
         let mut tx = self.pool.begin().await?;
         let templates: Vec<(i64, String, i64, i64)> = sqlx::query_as(
-            "SELECT id, name, width, height FROM templates
-             WHERE ?1 IS NULL OR id = ?1 ORDER BY name, id",
+            "SELECT id, name, width, height FROM templates t
+             WHERE (?1 IS NULL OR id = ?1)
+               AND (?2 IS NULL OR ?2 = EXISTS (
+                     SELECT 1 FROM component_designs d WHERE d.template_id = t.id))
+             ORDER BY name, id",
         )
         .bind(only)
+        .bind(designs)
         .fetch_all(&mut *tx)
         .await?;
         // Zones come with their palette's NAME (a JOIN), since the model
@@ -1066,7 +1125,7 @@ impl Repository {
             .bind(id.0)
             .execute(&mut *tx)
             .await
-            .map_err(|e| duplicate(e, "template", name))?;
+            .map_err(|e| duplicate(e, "template or component", name))?;
         if done.rows_affected() == 0 {
             return Err(DbError::NotFound {
                 what: "template",
@@ -1106,6 +1165,22 @@ impl Repository {
         }
         Ok(())
     }
+}
+
+/// Inserts a template row with its parts; returns its id.
+async fn insert_template(tx: &mut SqliteConnection, template: &Template) -> Result<i64> {
+    let name = template_name(template)?;
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO templates (name, width, height) VALUES (?, ?, ?) RETURNING id",
+    )
+    .bind(name)
+    .bind(template.width)
+    .bind(template.height)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| duplicate(e, "template or component", name))?;
+    insert_parts(tx, id, template).await?;
+    Ok(id)
 }
 
 /// The template's name, trimmed; refuses what the schema would refuse, but
@@ -1525,7 +1600,7 @@ mod tests {
         assert!(matches!(
             db.create_template(&copy).await,
             Err(DbError::Duplicate {
-                what: "template",
+                what: "template or component",
                 ..
             })
         ));
