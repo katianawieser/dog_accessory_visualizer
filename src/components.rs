@@ -484,6 +484,24 @@ impl Build {
         out
     }
 
+    /// Where a dragged component can snap to, as (component index, place
+    /// along the strap): the strap's start, split and end, and where every
+    /// other component sits. The editor (M4f-2) leaves out the dragged
+    /// component's own points.
+    pub fn snap_points(&self) -> Vec<(usize, u32)> {
+        let mut points = Vec::new();
+        for (index, placed) in self.components.iter().enumerate() {
+            points.push((index, placed.at));
+            if let Component::Strap { length, split, .. } = &placed.component {
+                if let Some(split) = split {
+                    points.push((index, placed.at + split.at));
+                }
+                points.push((index, placed.at + length));
+            }
+        }
+        points
+    }
+
     /// The parts the components color, in order of first use (names
     /// compared ignoring case), with what they're made of.
     pub fn parts(&self) -> Vec<(String, Material)> {
@@ -1134,6 +1152,16 @@ mod tests {
 
     fn palettes() -> Vec<Palette> {
         demo::palettes()
+    }
+
+    #[test]
+    fn snap_points_are_the_strap_ends_split_and_every_component() {
+        let build = fi_classic_collar(StrapWidth::W5_8);
+        let points = build.snap_points();
+        // The strap (component 0): start, split at the Fi mount, end.
+        assert_eq!(points[..3], [(0, 0), (0, 230), (0, 440)]);
+        assert!(points.contains(&(5, 230)), "the Fi mount");
+        assert_eq!(points.len(), 3 + build.components.len() - 1);
     }
 
     fn all_builds(width: StrapWidth) -> Vec<(&'static str, Build)> {

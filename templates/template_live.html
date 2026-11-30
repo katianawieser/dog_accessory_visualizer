@@ -20,7 +20,8 @@
   {% endif %}
 </div>
 {% if let Some(drawing) = drawing %}
-<div id="live-drawing" data-live data-rows="{{ drawing.rows }}">
+<div id="live-drawing" data-live data-rows="{{ drawing.rows }}"
+     {%- if let Some(b) = drawing.build %} data-axis="{{ b.axis }}" data-origin="{{ b.origin }}" data-components="{{ b.components }}" data-snap="{{ b.snap }}"{% endif %}>
   {% let preview = drawing.preview %}
   {% include "preview.html" %}
 </div>

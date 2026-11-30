@@ -35,8 +35,10 @@ use axum::response::{IntoResponse, Redirect, Response};
 use super::forms::{FormData, OptionView, size};
 use super::palettes::ChipView;
 use super::{AppError, AppState, render};
-use crate::component_rows::{ComponentRow, KINDS, STRAP_ENDS, add_component, apply_drawing};
-use crate::components::{self, Build, StrapWidth};
+use crate::component_rows::{
+    ComponentRow, KINDS, STRAP_ENDS, add_component, apply_drawing, row_of_each_component, ungroup,
+};
+use crate::components::{self, Axis, Build, StrapWidth};
 use crate::db::DbError;
 use crate::editing::{
     FIXED, FIXED_USES, PartRow, PieceRow, SHAPES, SIDES, add_row, apply_parts, duplicate_row,
@@ -497,14 +499,58 @@ struct Drawing {
     /// script's click-a-shape-to-find-its-row.
     rows: String,
     problems: Vec<String>,
+    /// Built templates only (else None): what the drag layer (M4f-2) needs
+    /// to move a component along the strap.
+    build: Option<DrawnBuild>,
+}
+
+/// A built drawing's data for the editor script, as attribute values.
+struct DrawnBuild {
+    /// "horizontal" or "vertical": the direction a component slides.
+    axis: &'static str,
+    /// Where the strap starts on the canvas: "12 40".
+    origin: String,
+    /// For each drawn component (`data-component`), its row in the form.
+    components: String,
+    /// Snap points "component:place …" (`Build::snap_points`).
+    snap: String,
+}
+
+fn joined<T: ToString>(items: impl IntoIterator<Item = T>) -> String {
+    items
+        .into_iter()
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 impl Drawing {
     /// `rows`: for each custom shape drawn, its row in the shapes form. The
     /// build's shapes are drawn first and have no row (-1).
-    fn new(template: &Product, palettes: &[Palette], rows: &[usize]) -> Drawing {
+    /// `components`: for each drawn component, its row in the form (None:
+    /// the saved components, one row each).
+    fn new(
+        template: &Product,
+        palettes: &[Palette],
+        rows: &[usize],
+        components: Option<Vec<usize>>,
+    ) -> Drawing {
         let built = std::iter::repeat_n("-1".to_string(), template.built_count());
+        let build = template.build.as_ref().map(|b| DrawnBuild {
+            axis: match b.axis {
+                Axis::Horizontal => "horizontal",
+                Axis::Vertical => "vertical",
+            },
+            origin: format!("{} {}", b.origin.0, b.origin.1),
+            components: joined(components.unwrap_or_else(|| (0..b.components.len()).collect())),
+            snap: joined(
+                b.snap_points()
+                    .into_iter()
+                    .map(|(c, at)| format!("{c}:{at}")),
+            ),
+        });
         Drawing {
+            build,
             preview: preview(template, palettes),
             rows: built
                 .chain(rows.iter().map(ToString::to_string))
@@ -704,6 +750,7 @@ async fn edit_page(
         Some(k) => (k.rows, k.components, k.errors, k.unsaved),
         None => (PieceRow::of(template), None, vec![], None),
     };
+    let drawn_components = component_rows.as_deref().map(row_of_each_component);
     let build = template.build.as_ref().map(|b| {
         let rows = component_rows.unwrap_or_else(|| ComponentRow::of(b));
         BuildView::of(b, template, rows)
@@ -717,6 +764,7 @@ async fn edit_page(
                 changed,
                 &palettes,
                 &row_of_each_piece(&piece_rows),
+                drawn_components,
             )),
         },
         None => LivePanel {
@@ -726,6 +774,7 @@ async fn edit_page(
                 template,
                 &palettes,
                 &(0..template.pieces.len()).collect::<Vec<_>>(),
+                None,
             )),
         },
     };
@@ -829,7 +878,8 @@ pub async fn parts(
 /// tray button sends `add_component=keeper`) and the shapes table. Only the Save
 /// buttons (`action=save`, also what Enter presses) save. Preview
 /// (`action=preview`), "Add a shape" (`action=add`), a row's duplicate
-/// button (`duplicate=3`) and the arrows (`move=up:3`) show the page drawn
+/// button (`duplicate=3`), the arrows (`move=up:3`), the tray and a
+/// component's Ungroup (`ungroup=4`) show the page drawn
 /// from the unsaved rows instead.
 pub async fn shapes(
     State(state): State<AppState>,
@@ -844,6 +894,14 @@ pub async fn shapes(
     if let Some(components) = &mut components {
         // The tray: `add_component=keeper`.
         add_component(&template, components, &form.text("add_component"));
+    }
+    // A row's Ungroup button: `ungroup=4`.
+    let mut refused = Vec::new();
+    if let (Some(components), Ok(index)) = (&mut components, form.text("ungroup").parse::<usize>())
+    {
+        if let Err(problems) = ungroup(&template, components, &mut rows, index) {
+            refused = problems;
+        }
     }
     move_row(&mut rows, &form.text("move"));
     if let Ok(index) = form.text("duplicate").parse::<usize>() {
@@ -862,6 +920,7 @@ pub async fn shapes(
             }
             Err(e) => (vec![form_problem(e)?], None),
         },
+        Ok(_) if !refused.is_empty() => (refused, None),
         Ok(changed) => (vec![], Some(changed)),
         Err(errors) => (errors, None),
     };
@@ -901,7 +960,12 @@ pub async fn shapes_preview(
         Ok(changed) => LivePanel {
             unsaved: changed != template,
             errors: vec![],
-            drawing: Some(Drawing::new(&changed, &palettes, &row_of_each_piece(&rows))),
+            drawing: Some(Drawing::new(
+                &changed,
+                &palettes,
+                &row_of_each_piece(&rows),
+                components.as_deref().map(row_of_each_component),
+            )),
         },
         Err(errors) => LivePanel {
             unsaved: true,

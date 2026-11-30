@@ -300,6 +300,17 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   (new `ff/marionette.py` + `ff/m4f.py` in the scratchpad; Firefox types at
   the START of a number box, so clear it first).
 
+- **M4f-2 done (M4f complete):** `Build::snap_points()` ((component, at):
+  every component's at + strap split and end). `component_rows::
+  row_of_each_component`, `ungroup(template, comps, pieces, i)` (strap
+  refused; shapes from the unsaved form appended as `PieceRow::from_piece`,
+  now pub). Drawing (`DrawnBuild`): `data-axis/origin/components/snap` on
+  `#live-drawing`. POST shapes `ungroup=i` (→ `#piece-N`). editor.js §8:
+  `selectedComponent`, `startComponentDrag`/`moveComponent` (translate
+  along axis), `snapped` (8 px reach else STEP 5), `drawGuide`, `writeAt`,
+  `componentKey` (arrows along axis, Delete). Snapping: both (Katiana).
+  171 tests. Firefox walkthrough `ff/m4f2.py` (pointer actions). Next: M5.
+
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking
 Claude to recolor the brand's product photos with colors from its chart.

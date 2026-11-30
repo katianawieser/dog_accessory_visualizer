@@ -555,6 +555,42 @@ can't wrap the section because the width select is a form of its own).
   (Firefox puts the cursor at the start of a number box when WebDriver
   types into it, so empty the box first in tests.)
 
+## Dragging components along the strap, and Ungroup (M4f-2)
+
+**Snapping (Katiana's choice, 2026-11-30): both** to other components and
+to round numbers. A dragged component snaps to the nearest snap point
+within 8 screen pixels (another component's place, or the strap's start,
+split and end), shown by a dashed guide line; otherwise to every 5 mm.
+
+- **Moves as one, only along the strap.** All of a component's shapes slide
+  together (ring edges too); movement across the strap is ignored, so a
+  keeper can't be dragged off its line. The drop writes the "Along the
+  strap" box and Rust redraws, as for shapes.
+- **Rust says where things are, the script only measures.** The drawing
+  carries `data-axis`, `data-origin` (strap start on the canvas),
+  `data-components` (drawn component → form row, since removed rows draw
+  nothing) and `data-snap` (`Build::snap_points`, tested). The one rule in
+  the script is "nearest point within reach", because reach is in screen
+  pixels and depends on the zoom; putting it in Rust would mean a request
+  per pointer move.
+- **Click selects** (all its shapes outlined, its row flashed); the strap
+  is selectable but not draggable (moving it would move everything, and
+  its start is the build's origin, not a row). Arrow keys along the strap
+  nudge (Shift 10), Delete ticks Remove; Cmd+C/V stays shapes-only.
+- **Ungroup** (a row button, server side like the tray): the component's
+  shapes, as currently drawn from the unsaved form, become custom shape
+  rows at the end of the table, and its row goes. They stop following the
+  width (the button's tooltip says so), and they're drawn on top of the
+  components now. The strap can't be ungrouped. If the components can't be
+  drawn right now, the page lists why instead.
+- Checked in headless Firefox with real pointer drags: free drag rounds to
+  5, a drop 2 px from the D-ring snaps onto it with the guide showing, all
+  three nameplate shapes move together, Shift+Right nudges 10, the strap
+  stays put, Delete, Ungroup, and a leash (vertical) ignores sideways
+  movement. Pressing on a spot where another component is drawn on top
+  picks that one (the walkthrough first got this "wrong" by dropping the
+  plate under the Fi keeper: correct behaviour).
+
 ## Respecting other people's work
 
 The app was inspired by one company's tool, but the repo contains no

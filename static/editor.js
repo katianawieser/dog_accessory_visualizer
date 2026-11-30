@@ -25,6 +25,17 @@
 // 7. Leaving the page with unsaved shapes asks first. "Unsaved" is the
 //    server's call: its panel shows the "Not saved yet" note.
 //
+// 8. Components (M4f-2): click a component's shape to select it (all its
+//    shapes outlined, its row found); drag it to slide it along the strap,
+//    as one. It snaps to the strap's ends and split and to other
+//    components (a dashed guide shows which) when within a few pixels, else
+//    to every 5. Arrow keys along the strap nudge it, Delete removes it.
+//    The drop writes its "Along the strap" box; Rust redraws. Which way the
+//    strap runs, where it starts and the snap points come from the server
+//    (`data-axis`, `data-origin`, `data-snap` on the drawing); the only
+//    rule here is "nearest point within reach", which depends on the
+//    drawing's zoom on screen.
+//
 // Component rows (M4f) are part of the same form but sit in their own
 // section of the page, joined to it by `form="shapes-form"`. Events from
 // them don't bubble through the <form> element, so the listeners below
@@ -128,7 +139,8 @@
 
   const SVG = "http://www.w3.org/2000/svg";
   const HANDLE_PX = 14; // the resize handle's size on screen
-  let selected = null; // row index
+  let selected = null; // a shape's row index
+  let selectedComponent = null; // a component's row index (M4f-2)
 
   const svg = () => document.querySelector("#live-drawing svg");
 
@@ -143,11 +155,91 @@
     return piece < 0 ? null : document.querySelector(`#live-drawing [data-piece="${piece}"]`);
   };
 
+  // --- Components in the drawing (M4f-2) ---
+  const drawingData = () => document.getElementById("live-drawing")?.dataset ?? {};
+  const numbers = (text) => (text ?? "").split(" ").filter(Boolean).map(Number);
+  // For each drawn component (`data-component`), its row in the form.
+  const rowsOfComponents = () => numbers(drawingData().components);
+  const horizontal = () => drawingData().axis !== "vertical";
+  const compBox = (row, field) => form.elements[`comp_${field}_${row}`];
+  const isStrap = (row) => compBox(row, "kind")?.value === "strap";
+
+  // Every path a component drew, with the dark edges of its rings.
+  function pathsOfComponent(row) {
+    const drawn = rowsOfComponents().indexOf(row);
+    if (drawn < 0) return [];
+    const paths = [...document.querySelectorAll(`#live-drawing [data-component="${drawn}"]`)];
+    const edges = paths
+      .map((p) => p.previousElementSibling)
+      .filter((e) => e?.classList.contains("ring-edge"));
+    return [...paths, ...edges];
+  }
+
+  // Put a component's place along the strap into its box (never below 0).
+  function writeAt(row, at) {
+    const input = compBox(row, "at");
+    if (!input) return;
+    input.value = String(Math.min(Number(input.max || Infinity), Math.max(0, Math.round(at))));
+    form.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  const SNAP_PX = 8; // within this many screen pixels, snap to a point
+  const STEP = 5; // otherwise, to every 5 (mm)
+
+  // Where a component dragged to `at` lands: the nearest snap point of
+  // another component (or the strap) within reach, else the nearest 5.
+  // Returns {at, guide}: guide is the snap point, or null.
+  function snapped(row, at) {
+    const own = rowsOfComponents().indexOf(row);
+    const reach = SNAP_PX * unitsPerPixel();
+    let best = null;
+    for (const pair of (drawingData().snap ?? "").split(" ").filter(Boolean)) {
+      const [component, point] = pair.split(":").map(Number);
+      if (component === own) continue;
+      if (Math.abs(point - at) <= reach && (best === null || Math.abs(point - at) < Math.abs(best - at))) {
+        best = point;
+      }
+    }
+    if (best !== null) return { at: best, guide: best };
+    return { at: Math.max(0, Math.round(at / STEP) * STEP), guide: null };
+  }
+
+  // A dashed line across the strap at `at`, showing what it snapped to.
+  function drawGuide(at) {
+    const overlay = svg()?.querySelector("g.overlay");
+    if (!overlay) return;
+    overlay.querySelector(".guide")?.remove();
+    if (at === null) return;
+    const [ox, oy] = numbers(drawingData().origin);
+    const view = svg().viewBox.baseVal;
+    const line = document.createElementNS(SVG, "line");
+    line.setAttribute("class", "guide");
+    if (horizontal()) {
+      line.setAttribute("x1", ox + at);
+      line.setAttribute("x2", ox + at);
+      line.setAttribute("y1", 0);
+      line.setAttribute("y2", view.height);
+    } else {
+      line.setAttribute("y1", oy + at);
+      line.setAttribute("y2", oy + at);
+      line.setAttribute("x1", 0);
+      line.setAttribute("x2", view.width);
+    }
+    overlay.append(line);
+  }
+
   // Template units per screen pixel (the drawing is scaled to fit).
   const unitsPerPixel = () => 1 / (svg()?.getScreenCTM()?.a || 1);
 
   function select(row) {
     selected = row;
+    selectedComponent = null;
+    showSelection();
+  }
+
+  function selectComponent(row) {
+    selected = null;
+    selectedComponent = row;
     showSelection();
   }
 
@@ -158,6 +250,11 @@
     const rows = rowsOfPieces();
     for (const path of document.querySelectorAll("#live-drawing [data-piece]")) {
       path.classList.toggle("picked", rows[Number(path.dataset.piece)] === selected);
+    }
+    if (selectedComponent !== null) {
+      for (const path of pathsOfComponent(selectedComponent)) {
+        if (!path.classList.contains("ring-edge")) path.classList.add("picked");
+      }
     }
     if (!svg()) return;
     svg().querySelector("g.edge")?.remove();
@@ -170,6 +267,12 @@
     canvas.setAttribute("height", view.height);
     edge.append(canvas);
     svg().prepend(edge);
+    // An empty overlay for a component: the snap guide goes in it.
+    if (selectedComponent !== null) {
+      const overlay = document.createElementNS(SVG, "g");
+      overlay.setAttribute("class", "overlay");
+      svg().append(overlay);
+    }
     if (selected === null || !pathOf(selected)) return;
     const b = bounds(selected);
     const size = HANDLE_PX * unitsPerPixel();
@@ -188,10 +291,14 @@
   onForm("focusin", (event) => {
     const row = event.target.closest("li.piece");
     if (row) select(Number(row.id.replace("piece-", "")));
+    const component = event.target.closest("li.component");
+    if (component) selectComponent(Number(component.dataset.componentRow));
   });
 
-  function showRow(row) {
-    const element = rowElement(row);
+  // Scroll a row into view and flash it: a shape's row, or with
+  // `component` true, a component's.
+  function showRow(row, component = false) {
+    const element = document.getElementById(component ? `comp-${row}` : `piece-${row}`);
     if (!element) return;
     element.scrollIntoView({ behavior: "smooth", block: "nearest" });
     element.classList.remove("flash");
@@ -230,8 +337,11 @@
       return;
     }
     const row = onHandle ? selected : rowsOfPieces()[Number(shape.dataset.piece)];
-    // A component's shape has no row (-1): moving components comes with
-    // the component tray (M4f).
+    // A component's shape has no shape row (-1): it moves its component.
+    if (!onHandle && shape.dataset.component !== undefined) {
+      startComponentDrag(event, rowsOfComponents()[Number(shape.dataset.component)]);
+      return;
+    }
     if (row === undefined || row < 0) {
       select(null);
       return;
@@ -255,13 +365,49 @@
     event.preventDefault();
   });
 
+  // Pick up a component (by its row). The strap is selected but stays put:
+  // everything else is placed along it.
+  function startComponentDrag(event, row) {
+    if (row === undefined) return;
+    document.activeElement?.blur();
+    selectComponent(row);
+    drag = {
+      component: row,
+      fixed: isStrap(row),
+      start: toUnits(event),
+      startX: event.clientX,
+      startY: event.clientY,
+      startAt: Number(compBox(row, "at")?.value),
+      moved: false,
+      at: null,
+    };
+    svg().setPointerCapture(event.pointerId);
+    event.preventDefault();
+  }
+
+  // Slide every shape of the dragged component along the strap, snapped.
+  function moveComponent(now) {
+    const along = horizontal() ? now.x - drag.start.x : now.y - drag.start.y;
+    const { at, guide } = snapped(drag.component, drag.startAt + along);
+    drag.at = at;
+    const by = at - drag.startAt;
+    const moveBy = horizontal() ? `translate(${by} 0)` : `translate(0 ${by})`;
+    for (const path of pathsOfComponent(drag.component)) path.setAttribute("transform", moveBy);
+    drawGuide(guide);
+  }
+
   preview.addEventListener("pointermove", (event) => {
     if (!drag) return;
     if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < MOVE_PX) {
       return;
     }
+    if (drag.fixed) return;
     drag.moved = true;
     const now = toUnits(event);
+    if (drag.component !== undefined) {
+      moveComponent(now);
+      return;
+    }
     drag.dx = now.x - drag.start.x;
     drag.dy = now.y - drag.start.y;
     if (drag.resize) {
@@ -314,6 +460,13 @@
     if (!drag) return;
     const finished = drag;
     drag = null;
+    if (finished.component !== undefined) {
+      drawGuide(null);
+      if (!finished.moved) showRow(finished.component, true); // a click
+      else if (finished.at !== finished.startAt) writeAt(finished.component, finished.at);
+      else refresh(); // dropped where it was: put the drawing back
+      return;
+    }
     if (!finished.moved) {
       if (!finished.resize) showRow(finished.row); // a click: show its row
       return;
@@ -391,6 +544,10 @@
       }
       return;
     }
+    if (selectedComponent !== null) {
+      componentKey(event, command);
+      return;
+    }
     if (selected === null || !pathOf(selected)) return;
 
     if (command && key === "c" && !window.getSelection()?.toString()) {
@@ -414,6 +571,30 @@
       select(null);
     }
   });
+
+  // Arrow keys along the strap nudge the selected component (Shift: by 10);
+  // Delete ticks its Remove box (the strap has none); Escape lets go.
+  function componentKey(event, command) {
+    const row = selectedComponent;
+    const step = event.shiftKey ? 10 : 1;
+    const nudges = horizontal()
+      ? { ArrowLeft: -step, ArrowRight: step }
+      : { ArrowUp: -step, ArrowDown: step };
+    if (nudges[event.key] !== undefined && !command && !isStrap(row)) {
+      event.preventDefault();
+      writeAt(row, Number(compBox(row, "at").value) + nudges[event.key]);
+    } else if (event.key === "Delete" || event.key === "Backspace") {
+      const remove = compBox(row, "remove");
+      if (!remove) return;
+      event.preventDefault();
+      remove.checked = true;
+      remove.dispatchEvent(new Event("change", { bubbles: true }));
+      form.dispatchEvent(new Event("input", { bubbles: true }));
+      select(null);
+    } else if (event.key === "Escape") {
+      select(null);
+    }
+  }
 
   // --- 6. A bigger drawing -----------------------------------------------
 

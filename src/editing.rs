@@ -283,7 +283,8 @@ impl PieceRow {
         template.pieces.iter().map(PieceRow::from_piece).collect()
     }
 
-    fn from_piece(piece: &Piece) -> PieceRow {
+    /// The row that shows one shape as it is.
+    pub fn from_piece(piece: &Piece) -> PieceRow {
         let (shape, x, y, w, h, r, side) = match piece.shape {
             Shape::Rect { x, y, w, h } => ("rect", x, y, w, h, w.min(h) / 2, Side::Bottom),
             Shape::RoundedEnd { x, y, w, h, end } => ("rounded_end", x, y, w, h, w.min(h) / 2, end),

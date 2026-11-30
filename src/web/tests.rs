@@ -1308,3 +1308,60 @@ async fn a_shapes_form_without_components_leaves_them_alone() {
     let after = db.get_template(TemplateId(FI_CLASSIC)).await.unwrap().item;
     assert_eq!(after.build, saved.build);
 }
+
+#[tokio::test]
+async fn the_drawing_tells_the_script_how_components_move() {
+    let (app, _db) = setup().await;
+    const FI_CLASSIC: i64 = 5;
+    let page = get(&app, &format!("/templates/{FI_CLASSIC}")).await.html;
+    assert!(page.contains(r#"data-axis="horizontal""#));
+    assert!(page.contains(r#"data-components="0 1 2 3 4 5 6""#));
+    assert!(page.contains(r#"data-snap="0:0 0:230 0:440 1:0 2:28"#));
+    assert!(page.contains(r#"name="ungroup" value="4""#));
+    // A leash hangs down.
+    let leash = get(&app, &format!("/templates/{LEASH_TWO_TONE}"))
+        .await
+        .html;
+    assert!(leash.contains(r#"data-axis="vertical""#));
+    // A hand-drawn template has none of it.
+    let hand = get(&app, &format!("/templates/{HAND_DRAWN}")).await.html;
+    assert!(!hand.contains("data-axis"));
+}
+
+#[tokio::test]
+async fn ungrouping_a_component_from_the_editor() {
+    use crate::component_rows::ComponentRow;
+    let (app, db) = setup().await;
+    const FI_CLASSIC: i64 = 5;
+    let saved = db.get_template(TemplateId(FI_CLASSIC)).await.unwrap().item;
+    let mut rows = ComponentRow::of(saved.build.as_ref().unwrap());
+    rows[2].remove = true; // the strapkeeper: drawn components ≠ rows now
+    let uri = format!("/templates/{FI_CLASSIC}/shapes");
+
+    let body = shapes_form(&[], &components_form(&rows)) + "&ungroup=4";
+    let reply = post(&app, &uri, &body).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.html.contains("Not saved yet."));
+    assert!(
+        reply
+            .html
+            .contains(r#"name="piece_label_0" value="Nameplate""#)
+    );
+    assert!(
+        reply
+            .html
+            .contains(r#"name="piece_label_2" value="Nameplate · rivet 2""#)
+    );
+    assert!(reply.html.contains(r#"name="comp_rows" value="6""#));
+    assert!(reply.html.contains(r#"data-components="0 1 3 4 5""#));
+    assert_eq!(
+        db.get_template(TemplateId(FI_CLASSIC)).await.unwrap().item,
+        saved
+    );
+
+    // The strap can't be ungrouped; the page says why.
+    let body = shapes_form(&[], &components_form(&rows)) + "&ungroup=0";
+    let reply = post(&app, &uri, &body).await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(reply.html.contains("The strap can&#39;t be ungrouped"));
+}

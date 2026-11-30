@@ -560,6 +560,66 @@ pub fn apply_drawing(
     }
 }
 
+/// For each component `apply_components` makes from `rows`, the row it
+/// came from (removed rows make none), for the editor's
+/// click-a-component-to-find-its-row and drag.
+pub fn row_of_each_component(rows: &[ComponentRow]) -> Vec<usize> {
+    rows.iter()
+        .enumerate()
+        .filter(|(_, r)| !r.remove)
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Ungroup component row `index`: its shapes become custom shapes (added
+/// at the end of the shapes table, so drawn on top), and the row goes. They
+/// no longer follow the strap width; that's the point of ungrouping (to
+/// change one shape of a component by hand). The strap can't be ungrouped:
+/// everything else sits on it. Returns the first new shape row, or the
+/// problems that stop the components from being drawn right now.
+pub fn ungroup(
+    template: &Template,
+    components: &mut Vec<ComponentRow>,
+    pieces: &mut Vec<PieceRow>,
+    index: usize,
+) -> Result<usize, Vec<String>> {
+    let Some(row) = components.get(index) else {
+        return Err(vec![
+            "That component is no longer there; reload the page.".into(),
+        ]);
+    };
+    if row.kind == "strap" {
+        return Err(vec![
+            "The strap can't be ungrouped: everything else sits on it.".into(),
+        ]);
+    }
+    if row.remove {
+        return Err(vec![format!(
+            "\"{}\" is ticked for removal, so there's nothing to ungroup.",
+            row.label.trim()
+        )]);
+    }
+    let built = apply_components(template, components)?;
+    let build = built
+        .build
+        .as_ref()
+        .expect("apply_components keeps the build");
+    let drawn = row_of_each_component(components)
+        .iter()
+        .position(|&r| r == index)
+        .expect("a kept row draws a component");
+    let first = pieces.len();
+    pieces.extend(
+        build
+            .pieces_by_component()
+            .into_iter()
+            .filter(|(c, _)| *c == drawn)
+            .map(|(_, piece)| PieceRow::from_piece(&piece)),
+    );
+    components.remove(index);
+    Ok(first)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -789,5 +849,48 @@ mod tests {
         let done = apply_drawing(&template, None, &[shape]).unwrap();
         assert_eq!(done.build, template.build);
         assert_eq!(done.pieces.len(), 1);
+    }
+
+    #[test]
+    fn ungrouping_turns_a_component_into_custom_shapes_in_place() {
+        let template = fi();
+        let mut rows = ComponentRow::of(template.build.as_ref().unwrap());
+        rows[2].remove = true; // the strapkeeper: rows and drawn order differ now
+        assert_eq!(row_of_each_component(&rows), vec![0, 1, 3, 4, 5, 6]);
+        let mut pieces = Vec::new();
+        let saved = apply_components(&template, &rows).unwrap();
+        let before = saved.drawn_pieces();
+
+        let first = ungroup(&template, &mut rows, &mut pieces, 4).unwrap();
+        assert_eq!(first, 0);
+        let labels: Vec<_> = pieces.iter().map(|p| p.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["Nameplate", "Nameplate · rivet 1", "Nameplate · rivet 2"]
+        );
+        assert!(rows.iter().all(|r| r.label != "Nameplate"));
+
+        // The drawing is the same shapes (the plate now on top of the rest).
+        let after = apply_drawing(&template, Some(&rows), &pieces).unwrap();
+        let mut a = before.clone();
+        let mut b = after.drawn_pieces();
+        a.sort_by(|x, y| x.label.cmp(&y.label));
+        b.sort_by(|x, y| x.label.cmp(&y.label));
+        assert_eq!(a, b);
+        assert_eq!(
+            after.problems(&demo::palettes()),
+            saved.problems(&demo::palettes()),
+            "no new problems"
+        );
+
+        // Not the strap, not a removed row, not a missing one.
+        assert!(ungroup(&template, &mut rows, &mut pieces, 0).is_err());
+        assert!(ungroup(&template, &mut rows, &mut pieces, 2).is_err());
+        assert!(ungroup(&template, &mut rows, &mut pieces, 99).is_err());
+        // Problems elsewhere in the form stop it, and nothing changes.
+        rows[1].at = "x".into();
+        let (r, p) = (rows.clone(), pieces.clone());
+        assert!(ungroup(&template, &mut rows, &mut pieces, 3).is_err());
+        assert_eq!((rows, pieces), (r, p));
     }
 }

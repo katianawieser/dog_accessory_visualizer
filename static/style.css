@@ -184,7 +184,9 @@ li.component .piece-actions { justify-content: flex-end; margin-top: 0.3rem; }
 /* The shape of the row being edited. */
 #live-drawing path.picked { stroke: var(--pico-primary); stroke-width: 3px; vector-effect: non-scaling-stroke; }
 @keyframes flash { from { background: var(--pico-primary-focus); } to { background: transparent; } }
-li.piece.flash { animation: flash 1.2s ease-out; }
+li.piece.flash, li.component.flash { animation: flash 1.2s ease-out; }
+#live-drawing .guide { stroke: var(--pico-primary); stroke-width: 1.5px; stroke-dasharray: 5 3; vector-effect: non-scaling-stroke; pointer-events: none; }
+#live-drawing [data-component] { cursor: grab; }
 
 /* Parts: one row each, labelled boxes that wrap (never squeezed thin). */
 ol.part-rows { list-style: none; padding: 0; margin: 0 0 1rem; }

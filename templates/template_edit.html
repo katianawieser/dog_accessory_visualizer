@@ -13,8 +13,10 @@
       <button type="button" class="small secondary outline size-toggle" hidden>Bigger drawing</button>
     </div>
     <p class="drag-hint" hidden><small>Drag a shape to move it, or its corner
-      square to resize it. Arrow keys nudge (Shift: by 10), Delete removes,
-      ⌘/Ctrl+Z undoes, ⌘/Ctrl+C then V duplicates.</small></p>
+      square to resize it; drag a component to slide it along the strap (it
+      snaps to other components, else to every 5). Arrow keys nudge (Shift:
+      by 10), Delete removes, ⌘/Ctrl+Z undoes, ⌘/Ctrl+C then V duplicates a
+      shape.</small></p>
     {% let unsaved = live.unsaved %}
     {% let errors = live.errors %}
     {% let drawing = live.drawing %}
@@ -49,7 +51,10 @@
       <p><small>Every component is drawn to fit the strap width: change it
         and the buckle, keepers, rivets and Fi mount all follow. Each one sits
         at a distance along the strap (from its start), so it can only slide
-        along it. Components are saved with the shapes (“Save drawing”).</small></p>
+        along it: drag it in the drawing (it snaps to other components and the
+        strap's ends, else to every 5) or use the arrow keys. “Ungroup” turns
+        one into custom shapes. Components are saved with the shapes (“Save
+        drawing”).</small></p>
       {# These boxes belong to the drawing form further down (form=…): one
          Save, one live preview and one undo for components and shapes. The
          off-screen button comes first so Enter in a box here saves, rather
@@ -104,6 +109,7 @@
           {% endif %}
           {% if c.removable %}
           <div class="piece-actions">
+            <button type="submit" form="shapes-form" name="ungroup" value="{{ i }}" formaction="/templates/{{ id }}/shapes#piece-{{ piece_count }}" class="small secondary outline" title="Turn it into custom shapes you can change one by one. They stop following the strap width.">Ungroup</button>
             <label class="remove"><input type="checkbox" name="comp_remove_{{ i }}"{% if c.row.remove %} checked{% endif %} form="shapes-form"> Remove</label>
           </div>
           {% endif %}
