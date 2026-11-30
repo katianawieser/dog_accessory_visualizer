@@ -41,10 +41,11 @@
     {% if let Some(start) = strap_start %}
     <article id="components">
       <header><strong>Strap and components</strong></header>
-      <p><small>Build this template from components (buckles, keepers, a
-        nameplate, a Fi mount…) sized from a standard strap width. Start with
-        the strap; the component tray then adds the rest along it. Your own
-        shapes stay, drawn on top.</small></p>
+      <p><small>Components (buckles, keepers, a nameplate, a Fi mount…) sit
+        along a strap and are sized from its width. This template has no strap
+        yet: choose one below, then add components. Your own shapes stay,
+        drawn on top (on a template drawn by hand, remove the shapes the
+        components replace).</small></p>
       {% let errors = start.errors %}
       {% include "form_errors.html" %}
       <form method="post" action="/templates/{{ id }}/strap">
@@ -60,6 +61,12 @@
             <select name="part">{% for o in start.parts %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></label>
         </div>
         <button type="submit" class="secondary">Start with a strap</button>
+        <div class="tray" role="group" aria-label="Add a component">
+          <small>Or add a component right away (the strap is made first, as set above):</small>
+          {% for (key, label) in start.tray %}
+          <button type="submit" name="add_component" value="{{ key }}" class="small secondary outline">+ {{ label }}</button>
+          {% endfor %}
+        </div>
       </form>
     </article>
     {% endif %}

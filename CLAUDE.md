@@ -320,6 +320,11 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   `Kept.strap`); `StrapStartView` "Start with a strap" form when there's no
   build. 173 tests; Firefox checked (`ff/blank.py`). She asked how to change
   part colors: the editor shows example colors only; trying colors is M5.
+- **Tray on every template (2026-11-30):** her old templates (1–6 in her
+  db, made before components) showed only "Start with a strap" and she read
+  that as "components missing". The start form now has the tray too:
+  `add_component=kind` on POST /strap starts the strap and adds the
+  component in one save (→ `#comp-1`). 174 tests.
 
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking

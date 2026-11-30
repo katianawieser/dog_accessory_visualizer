@@ -637,6 +637,15 @@ fn part_options(template: &Product, chosen: &str) -> Vec<OptionView> {
     options
 }
 
+/// The kinds the component tray offers: (key, label).
+fn tray() -> Vec<(&'static str, &'static str)> {
+    KINDS
+        .iter()
+        .filter(|k| k.in_tray)
+        .map(|k| (k.key, k.label))
+        .collect()
+}
+
 impl BuildView {
     fn of(build: &Build, template: &Product, rows: Vec<ComponentRow>) -> BuildView {
         BuildView {
@@ -671,11 +680,7 @@ impl BuildView {
                     }
                 })
                 .collect(),
-            tray: KINDS
-                .iter()
-                .filter(|k| k.in_tray)
-                .map(|k| (k.key, k.label))
-                .collect(),
+            tray: tray(),
         }
     }
 }
@@ -688,6 +693,9 @@ struct StrapStartView {
     /// The template's parts; "" is "a new part called Strap".
     parts: Vec<OptionView>,
     errors: Vec<String>,
+    /// The component tray, as on a built template: each button starts the
+    /// strap AND adds that component.
+    tray: Vec<(&'static str, &'static str)>,
 }
 
 /// The name a new strap part gets.
@@ -747,6 +755,7 @@ impl StrapStartView {
             length: fields.length,
             parts,
             errors,
+            tray: tray(),
         }
     }
 }
@@ -1085,7 +1094,9 @@ pub async fn width(
 
 /// `POST /templates/{id}/strap`: give a template without components (blank,
 /// or drawn by hand) a strap, so the component tray can add the rest. Saved
-/// at once, like the width (see `components::start_build`).
+/// at once, like the width (see `components::start_build`). Its tray
+/// buttons (`add_component=keeper`) start the strap and add that component
+/// in one go, so the tray works on every template.
 pub async fn start_strap(
     State(state): State<AppState>,
     Path(id): Path<i64>,
@@ -1118,12 +1129,24 @@ pub async fn start_strap(
             } else {
                 fields.part.as_str()
             };
-            let changed =
+            let mut changed =
                 components::start_build(&template, width, axis, length, part, &strap_palette);
+            let mut anchor = "components".to_string();
+            let kind = form.text("add_component");
+            if !kind.is_empty() {
+                let build = changed.build.as_ref().expect("start_build made one");
+                let mut rows = ComponentRow::of(build);
+                let index =
+                    add_component(&changed, &mut rows, &kind).ok_or(AppError::BadRequest)?;
+                // A ready-made row on a fresh strap always applies.
+                changed = crate::component_rows::apply_components(&changed, &rows)
+                    .map_err(|e| AppError::Internal(e.join(" ")))?;
+                anchor = format!("comp-{index}");
+            }
             match state.db.update_template(id, &changed).await {
                 Ok(()) => {
                     return Ok(
-                        Redirect::to(&format!("/templates/{}#components", id.0)).into_response()
+                        Redirect::to(&format!("/templates/{}#{anchor}", id.0)).into_response()
                     );
                 }
                 Err(e) => vec![form_problem(e)?],

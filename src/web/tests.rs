@@ -1413,3 +1413,41 @@ async fn a_template_without_components_can_start_with_a_strap() {
         StatusCode::BAD_REQUEST
     );
 }
+
+#[tokio::test]
+async fn the_tray_works_on_a_template_without_a_strap() {
+    let (app, db) = setup().await;
+    let page = get(&app, &format!("/templates/{HAND_DRAWN}")).await.html;
+    assert!(page.contains(r#"name="add_component" value="nameplate""#));
+    let uri = format!("/templates/{HAND_DRAWN}/strap");
+    let reply = post(
+        &app,
+        &uri,
+        "strap_width=5/8&axis=horizontal&length=300&part=&add_component=nameplate",
+    )
+    .await;
+    assert_eq!(
+        reply.location,
+        Some(format!("/templates/{HAND_DRAWN}#comp-1"))
+    );
+    let t = db.get_template(TemplateId(HAND_DRAWN)).await.unwrap().item;
+    let labels: Vec<_> = t
+        .build
+        .as_ref()
+        .unwrap()
+        .components
+        .iter()
+        .map(|p| p.label.as_str())
+        .collect();
+    assert_eq!(labels, ["Strap", "Nameplate"]);
+    assert_eq!(
+        post(
+            &app,
+            &uri,
+            "strap_width=5/8&axis=horizontal&length=300&part=&add_component=teapot"
+        )
+        .await
+        .status,
+        StatusCode::BAD_REQUEST
+    );
+}
