@@ -1201,12 +1201,10 @@ async fn a_built_template_lists_its_components_and_changes_width() {
         post(&app, &hand, "strap_width=1").await.status,
         StatusCode::BAD_REQUEST
     );
-    assert!(
-        !get(&app, &format!("/templates/{HAND_DRAWN}"))
-            .await
-            .html
-            .contains("Strap and components")
-    );
+    // …it offers to start with a strap instead (see below).
+    let hand_page = get(&app, &format!("/templates/{HAND_DRAWN}")).await.html;
+    assert!(hand_page.contains("Start with a strap"));
+    assert!(!hand_page.contains("Change width"));
 }
 
 // --- Components (M4f) ---
@@ -1364,4 +1362,54 @@ async fn ungrouping_a_component_from_the_editor() {
     let reply = post(&app, &uri, &body).await;
     assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(reply.html.contains("The strap can&#39;t be ungrouped"));
+}
+
+#[tokio::test]
+async fn a_template_without_components_can_start_with_a_strap() {
+    let (app, db) = setup().await;
+    let page = get(&app, &format!("/templates/{HAND_DRAWN}")).await.html;
+    assert!(page.contains("Start with a strap"));
+    assert!(!page.contains("data-axis"));
+    let uri = format!("/templates/{HAND_DRAWN}/strap");
+
+    // A bad length is shown back with the form as typed.
+    let reply = post(&app, &uri, "strap_width=1&axis=vertical&length=0&part=").await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        reply
+            .html
+            .contains("The strap length must be a whole number")
+    );
+    assert!(reply.html.contains(r#"<option value="vertical" selected>"#));
+
+    // Started: a strap with a new "Strap" part, then the tray is there.
+    let reply = post(&app, &uri, "strap_width=1&axis=vertical&length=300&part=").await;
+    assert_eq!(
+        reply.location,
+        Some(format!("/templates/{HAND_DRAWN}#components"))
+    );
+    let t = db.get_template(TemplateId(HAND_DRAWN)).await.unwrap().item;
+    let build = t.build.as_ref().unwrap();
+    assert_eq!(build.components.len(), 1);
+    assert!(t.zone("Strap").is_some());
+    assert!(!t.pieces.is_empty(), "the hand-drawn shapes stay");
+    let page = get(&app, &format!("/templates/{HAND_DRAWN}")).await.html;
+    assert!(page.contains("+ Keeper"));
+    assert!(page.contains(r#"data-axis="vertical""#));
+    assert!(!page.contains("Start with a strap"));
+
+    // Only once; and only the page's own choices.
+    assert_eq!(
+        post(&app, &uri, "strap_width=1&axis=vertical&length=300&part=")
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+    let blank_uri = format!("/templates/{LEASH_TWO_TONE}/strap");
+    assert_eq!(
+        post(&app, &blank_uri, "strap_width=7/8&axis=up&length=300&part=")
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
 }

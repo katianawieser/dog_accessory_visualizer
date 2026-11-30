@@ -573,6 +573,8 @@ struct EditPage {
     /// The saved template has problems.
     draft: bool,
     live: LivePanel,
+    /// Not built from components: the "Start with a strap" form.
+    strap_start: Option<StrapStartView>,
     /// Built from components: its strap width choices and its components.
     build: Option<BuildView>,
     settings: SettingsFields,
@@ -678,12 +680,92 @@ impl BuildView {
     }
 }
 
+/// The "Start with a strap" form, for a template without components.
+struct StrapStartView {
+    widths: Vec<OptionView>,
+    axes: Vec<OptionView>,
+    length: String,
+    /// The template's parts; "" is "a new part called Strap".
+    parts: Vec<OptionView>,
+    errors: Vec<String>,
+}
+
+/// The name a new strap part gets.
+const NEW_STRAP_PART: &str = "Strap";
+
+const AXES: [(&str, &str); 2] = [
+    ("horizontal", "Across (a collar)"),
+    ("vertical", "Hanging down (a leash)"),
+];
+
+fn axis_of(key: &str) -> Option<Axis> {
+    match key {
+        "horizontal" => Some(Axis::Horizontal),
+        "vertical" => Some(Axis::Vertical),
+        _ => None,
+    }
+}
+
+impl StrapStartView {
+    /// The form as typed (`kept`), or with its defaults: 5/8", across, a
+    /// collar's length, the part called "Strap" if there is one, else new.
+    fn of(template: &Product, kept: Option<(StrapStartFields, Vec<String>)>) -> StrapStartView {
+        let (fields, errors) = kept.unwrap_or_else(|| {
+            let fields = StrapStartFields {
+                width: StrapWidth::W5_8.key().into(),
+                axis: "horizontal".into(),
+                length: components::default_strap_length(Axis::Horizontal).to_string(),
+                part: template
+                    .zone(NEW_STRAP_PART)
+                    .map(|z| z.name.clone())
+                    .unwrap_or_default(),
+            };
+            (fields, vec![])
+        });
+        let mut parts =
+            OptionView::list(template.zones.iter().map(|z| z.name.as_str()), &fields.part);
+        if template.zone(NEW_STRAP_PART).is_none() {
+            parts.insert(
+                0,
+                OptionView {
+                    value: String::new(),
+                    label: format!("New part: “{NEW_STRAP_PART}”"),
+                    selected: fields.part.is_empty(),
+                },
+            );
+        }
+        StrapStartView {
+            widths: StrapWidth::ALL
+                .iter()
+                .map(|w| OptionView {
+                    value: w.key().into(),
+                    label: w.label(),
+                    selected: w.key() == fields.width,
+                })
+                .collect(),
+            axes: key_options(&AXES, &fields.axis),
+            length: fields.length,
+            parts,
+            errors,
+        }
+    }
+}
+
+/// The "Start with a strap" form as sent.
+struct StrapStartFields {
+    width: String,
+    axis: String,
+    length: String,
+    part: String,
+}
+
 /// What a re-shown editor page keeps from a failed form.
 #[derive(Default)]
 struct Kept {
     settings: Option<(SettingsFields, Vec<String>)>,
     parts: Option<(Vec<PartRow>, Vec<String>)>,
     pieces: Option<KeptPieces>,
+    strap: Option<(StrapStartFields, Vec<String>)>,
 }
 
 /// The shapes form as sent, its problems, and (from Preview or a move,
@@ -787,6 +869,10 @@ async fn edit_page(
             name: template.name.clone(),
             draft: !template.problems(&palettes).is_empty(),
             live,
+            strap_start: template
+                .build
+                .is_none()
+                .then(|| StrapStartView::of(template, kept.strap)),
             build,
             settings,
             settings_errors,
@@ -995,6 +1081,61 @@ pub async fn width(
     let changed = components::change_width(&template, width);
     state.db.update_template(id, &changed).await?;
     Ok(Redirect::to(&format!("/templates/{}#components", id.0)).into_response())
+}
+
+/// `POST /templates/{id}/strap`: give a template without components (blank,
+/// or drawn by hand) a strap, so the component tray can add the rest. Saved
+/// at once, like the width (see `components::start_build`).
+pub async fn start_strap(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Form(pairs): Form<Vec<(String, String)>>,
+) -> Result<Response, AppError> {
+    let id = TemplateId(id);
+    let template = state.db.get_template(id).await?.item;
+    let form = FormData::new(pairs);
+    let fields = StrapStartFields {
+        width: form.text("strap_width"),
+        axis: form.text("axis"),
+        length: form.text("length"),
+        part: form.text("part"),
+    };
+    // The selects only offer valid choices: anything else isn't from the page.
+    let (Some(width), Some(axis)) = (StrapWidth::from_key(&fields.width), axis_of(&fields.axis))
+    else {
+        return Err(AppError::BadRequest);
+    };
+    if template.build.is_some() {
+        return Err(AppError::BadRequest);
+    }
+    let errors = match size(&fields.length, "strap length") {
+        Ok(length) => {
+            let palettes = all_palettes(&state).await?;
+            let names: Vec<&str> = palettes.iter().map(|p| p.name.as_str()).collect();
+            let (strap_palette, _) = default_palettes(&names);
+            let part = if fields.part.is_empty() {
+                NEW_STRAP_PART
+            } else {
+                fields.part.as_str()
+            };
+            let changed =
+                components::start_build(&template, width, axis, length, part, &strap_palette);
+            match state.db.update_template(id, &changed).await {
+                Ok(()) => {
+                    return Ok(
+                        Redirect::to(&format!("/templates/{}#components", id.0)).into_response()
+                    );
+                }
+                Err(e) => vec![form_problem(e)?],
+            }
+        }
+        Err(e) => vec![e],
+    };
+    let kept = Kept {
+        strap: Some((fields, errors)),
+        ..Kept::default()
+    };
+    edit_page(&state, id, StatusCode::UNPROCESSABLE_ENTITY, kept).await
 }
 
 pub async fn delete(

@@ -38,6 +38,31 @@
       </form>
     </article>
 
+    {% if let Some(start) = strap_start %}
+    <article id="components">
+      <header><strong>Strap and components</strong></header>
+      <p><small>Build this template from components (buckles, keepers, a
+        nameplate, a Fi mount…) sized from a standard strap width. Start with
+        the strap; the component tray then adds the rest along it. Your own
+        shapes stay, drawn on top.</small></p>
+      {% let errors = start.errors %}
+      {% include "form_errors.html" %}
+      <form method="post" action="/templates/{{ id }}/strap">
+        <div class="grid">
+          <label>Strap width
+            <select name="strap_width">{% for o in start.widths %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></label>
+          <label>Direction
+            <select name="axis">{% for o in start.axes %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></label>
+        </div>
+        <div class="grid">
+          <label>Length <input type="number" name="length" value="{{ start.length }}" min="1" max="5000" inputmode="numeric"></label>
+          <label>Colored by
+            <select name="part">{% for o in start.parts %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></label>
+        </div>
+        <button type="submit" class="secondary">Start with a strap</button>
+      </form>
+    </article>
+    {% endif %}
     {% if let Some(build) = build %}
     <article id="components">
       <header><strong>Strap and components</strong></header>

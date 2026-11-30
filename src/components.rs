@@ -594,6 +594,72 @@ pub fn change_width(template: &Template, width: StrapWidth) -> Template {
     changed
 }
 
+/// A strap length the "Start with a strap" form offers, per direction: as
+/// long as the ready-made collars and leashes.
+pub fn default_strap_length(axis: Axis) -> u32 {
+    match axis {
+        Axis::Horizontal => 360,
+        Axis::Vertical => 420,
+    }
+}
+
+/// Give a template without components (a blank canvas, or one drawn by hand)
+/// a strap to build on, so the tray can add the rest. The strap is colored
+/// by `part`, which is added (offering `palette`) if the template doesn't
+/// have it. It starts far enough in from the top-left for a buckle or a
+/// clip to fit before it, and the canvas grows if the strap needs more room;
+/// the maker's own shapes stay where they are, drawn on top. A template that
+/// already has components is returned unchanged.
+pub fn start_build(
+    template: &Template,
+    width: StrapWidth,
+    axis: Axis,
+    length: u32,
+    part: &str,
+    palette: &str,
+) -> Template {
+    let mut changed = template.clone();
+    if changed.build.is_some() {
+        return changed;
+    }
+    let part = part.trim();
+    if changed.zone(part).is_none() {
+        changed.zones.push(Zone::new(part, palette.trim()));
+    }
+    let part = changed
+        .zone(part)
+        .map(|z| z.name.clone())
+        .unwrap_or_default();
+    let w = width.mm();
+    // Room before the start: a buckle frame is 1 width, a clip about 6.
+    let origin = match axis {
+        Axis::Horizontal => (MARGIN + 3 * w, (template.height / 2).max(MARGIN + w)),
+        Axis::Vertical => ((template.width / 2).max(MARGIN + 2 * w), MARGIN + 7 * w),
+    };
+    let build = Build {
+        width,
+        axis,
+        origin,
+        components: vec![Placed::new(
+            "Strap",
+            0,
+            Component::Strap {
+                length,
+                end: StrapEnd::Rounded,
+                part,
+                split: None,
+            },
+        )],
+    };
+    if let Some((_, _, right, bottom)) = build.extent() {
+        let margin = f64::from(MARGIN);
+        changed.width = changed.width.max((right + margin).ceil() as u32);
+        changed.height = changed.height.max((bottom + margin).ceil() as u32);
+    }
+    changed.build = Some(build);
+    changed
+}
+
 // ---------------------------------------------------------------------------
 // Drawing in strap coordinates
 // ---------------------------------------------------------------------------
@@ -1162,6 +1228,71 @@ mod tests {
         assert_eq!(points[..3], [(0, 0), (0, 230), (0, 440)]);
         assert!(points.contains(&(5, 230)), "the Fi mount");
         assert_eq!(points.len(), 3 + build.components.len() - 1);
+    }
+
+    #[test]
+    fn a_blank_template_starts_a_build_with_a_strap() {
+        let blank = Template {
+            name: "Blank".into(),
+            width: 200,
+            height: 100,
+            zones: vec![],
+            build: None,
+            pieces: vec![],
+        };
+        let t = start_build(
+            &blank,
+            StrapWidth::W1,
+            Axis::Horizontal,
+            360,
+            "Strap",
+            "Biothane",
+        );
+        assert_eq!(t.zones, vec![Zone::new("Strap", "Biothane")]);
+        let build = t.build.as_ref().unwrap();
+        assert_eq!(build.components.len(), 1);
+        assert_eq!(build.origin, (12 + 3 * 25, 50));
+        // The canvas grew to fit the strap; nothing is past its edges.
+        assert_eq!(t.width, 12 + 75 + 360 + 12);
+        assert!(
+            t.problems(&palettes()).is_empty(),
+            "{:?}",
+            t.problems(&palettes())
+        );
+
+        // A leash hangs down, with room above for a clip.
+        let t = start_build(
+            &blank,
+            StrapWidth::W5_8,
+            Axis::Vertical,
+            420,
+            "Strap",
+            "Biothane",
+        );
+        assert_eq!(t.build.as_ref().unwrap().origin, (100, 12 + 7 * 16));
+        assert!(t.height >= 12 + 112 + 420);
+
+        // An existing part is used (any case), not added again.
+        let mut drawn = blank.clone();
+        drawn.zones.push(Zone::new("Body", "Biothane"));
+        let t = start_build(
+            &drawn,
+            StrapWidth::W1,
+            Axis::Horizontal,
+            300,
+            "body",
+            "Other",
+        );
+        assert_eq!(t.zones.len(), 1);
+        assert_eq!(t.build.as_ref().unwrap().parts()[0].0, "Body");
+
+        // Already built: unchanged.
+        let built =
+            classic_collar(StrapWidth::W1, false).template("C", "Biothane", "Hardware finish");
+        assert_eq!(
+            start_build(&built, StrapWidth::W1, Axis::Vertical, 9, "X", "Y"),
+            built
+        );
     }
 
     fn all_builds(width: StrapWidth) -> Vec<(&'static str, Build)> {

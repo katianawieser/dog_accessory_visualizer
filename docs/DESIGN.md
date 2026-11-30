@@ -591,6 +591,26 @@ split and end), shown by a dashed guide line; otherwise to every 5 mm.
   picks that one (the walkthrough first got this "wrong" by dropping the
   plate under the Fi keeper: correct behaviour).
 
+## Components on any template; a drawing that stays put (2026-11-30)
+
+Katiana's feedback after M4f: the drawing jumped when the "Not saved yet"
+note appeared (it sat above the drawing), and blank templates had no
+component tray.
+
+- **The note goes under the drawing**, above the list of part colors (so
+  its Save button stays in view in the sticky column). The live panel is
+  now drawing → note/errors → part colors → problems, each replaced on its
+  own; checked in Firefox: the drawing's position is identical before and
+  after a drag makes the note appear.
+- **"Start with a strap"** on any template without components (blank or
+  hand-drawn): width, direction (across / hanging down), length and the
+  part that colors it (default: a new part "Strap", offering the strap
+  palette). `components::start_build` places the strap's start far enough
+  in for a buckle (horizontal) or a clip (vertical) to fit before it, and
+  grows the canvas if needed; existing custom shapes stay where they are,
+  drawn on top. Saved at once, like the width, then the tray and dragging
+  work as on the examples.
+
 ## Respecting other people's work
 
 The app was inspired by one company's tool, but the repo contains no

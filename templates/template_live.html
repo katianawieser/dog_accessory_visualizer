@@ -2,7 +2,15 @@
    sent alone by POST /templates/{id}/shapes/preview for the live preview.
    Each part has `data-live` and an id; editor.js replaces the parts that a
    reply contains and keeps the rest, so a reply without a drawing (the form
-   can't be drawn yet) leaves the last drawing in place. #}
+   can't be drawn yet) leaves the last drawing in place. The status note
+   comes after the drawing, so it appearing never moves the drawing (it
+   used to jump down mid-drag). #}
+{% if let Some(drawing) = drawing %}
+<div id="live-drawing" data-live data-rows="{{ drawing.rows }}"
+     {%- if let Some(b) = drawing.build %} data-axis="{{ b.axis }}" data-origin="{{ b.origin }}" data-components="{{ b.components }}" data-snap="{{ b.snap }}"{% endif %}>
+  <div class="drawing">{{ drawing.preview.svg|safe }}</div>
+</div>
+{% endif %}
 <div id="live-status" data-live aria-live="polite">
   {% if unsaved %}
   <div class="unsaved">
@@ -20,11 +28,13 @@
   {% endif %}
 </div>
 {% if let Some(drawing) = drawing %}
-<div id="live-drawing" data-live data-rows="{{ drawing.rows }}"
-     {%- if let Some(b) = drawing.build %} data-axis="{{ b.axis }}" data-origin="{{ b.origin }}" data-components="{{ b.components }}" data-snap="{{ b.snap }}"{% endif %}>
-  {% let preview = drawing.preview %}
-  {% include "preview.html" %}
-</div>
+{# The example colors of each part, under the note (as preview.html lists them). #}
+<ul class="zones" id="live-zones" data-live>
+  {% for (zone, chip) in drawing.preview.zones %}
+  <li><span class="zone-name">{{ zone }}</span>
+    {% if let Some(chip) = chip %}{% include "chip.html" %}{% else %}<em>no color</em>{% endif %}</li>
+  {% endfor %}
+</ul>
 <div id="live-problems" data-live>
   {% if drawing.problems.is_empty() %}
   <p class="ok">✓ Ready: customers will be able to use this template.</p>

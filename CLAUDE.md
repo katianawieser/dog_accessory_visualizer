@@ -311,6 +311,16 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   `componentKey` (arrows along axis, Delete). Snapping: both (Katiana).
   171 tests. Firefox walkthrough `ff/m4f2.py` (pointer actions). Next: M5.
 
+- **After M4f (Katiana, 2026-11-30):** live panel order is now drawing →
+  `#live-status` → `#live-zones` (part colors, inlined from preview.html)
+  → `#live-problems`, so the note never moves the drawing.
+  `components::start_build(template, width, axis, length, part, palette)`
+  + `default_strap_length`; POST `/templates/{id}/strap` (BadRequest for
+  bad selects or an already built template; length errors 422 via
+  `Kept.strap`); `StrapStartView` "Start with a strap" form when there's no
+  build. 173 tests; Firefox checked (`ff/blank.py`). She asked how to change
+  part colors: the editor shows example colors only; trying colors is M5.
+
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking
 Claude to recolor the brand's product photos with colors from its chart.

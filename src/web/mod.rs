@@ -72,6 +72,7 @@ pub fn router(state: AppState) -> Router {
         .route("/templates/{id}/parts", post(templates::parts))
         .route("/templates/{id}/shapes", post(templates::shapes))
         .route("/templates/{id}/width", post(templates::width))
+        .route("/templates/{id}/strap", post(templates::start_strap))
         .route(
             "/templates/{id}/shapes/preview",
             post(templates::shapes_preview),
