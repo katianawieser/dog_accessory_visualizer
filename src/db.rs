@@ -32,7 +32,9 @@ use sqlx::sqlite::{
     SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePool, SqlitePoolOptions,
 };
 
-use crate::components::{Axis, Build, Component, Half, Placed, Split, StrapEnd, StrapWidth};
+use crate::components::{
+    Axis, Build, Component, CustomDesign, Half, Placed, Split, StrapEnd, StrapWidth,
+};
 use crate::models::*;
 use crate::photos::ImageType;
 
@@ -367,7 +369,9 @@ impl ShapeColumns {
 /// A `components` row, with its parts' names from joins.
 #[derive(FromRow)]
 struct ComponentRow {
+    id: i64,
     template_id: i64,
+    design_id: Option<i64>,
     label: String,
     kind: String,
     at: i64,
@@ -383,7 +387,13 @@ struct ComponentRow {
 }
 
 impl ComponentRow {
-    fn into_model(self) -> Result<Placed> {
+    /// `designs`: the maker's designs by id; `slots`: each custom
+    /// component's (slot, part) by component id.
+    fn into_model(
+        self,
+        designs: &HashMap<i64, CustomDesign>,
+        slots: &mut HashMap<i64, Vec<(String, String)>>,
+    ) -> Result<Placed> {
         let number = |v: Option<i64>, col| needed(v, col).and_then(coord);
         let part = || needed(self.part.clone(), "part");
         let metal = || match (&self.metal, &self.metal_hex) {
@@ -431,6 +441,15 @@ impl ComponentRow {
             },
             "clip" => Component::Clip { hardware: metal()? },
             "handle" => Component::Handle { part: part()? },
+            "custom" => Component::Custom {
+                design: needed(self.design_id, "design_id").and_then(|id| {
+                    designs
+                        .get(&id)
+                        .cloned()
+                        .ok_or_else(|| DbError::Corrupt(format!("no design #{id}")))
+                })?,
+                slots: slots.remove(&self.id).unwrap_or_default(),
+            },
             other => return Err(DbError::Corrupt(format!("unknown component {other:?}"))),
         };
         Ok(Placed {
@@ -454,6 +473,9 @@ struct ComponentColumns<'a> {
     part: Option<&'a str>,
     part_b: Option<&'a str>,
     metal: Option<&'a Fill>,
+    /// A custom component's design name and (slot, part) pairs.
+    design: Option<&'a str>,
+    slots: &'a [(String, String)],
 }
 
 impl<'a> ComponentColumns<'a> {
@@ -533,6 +555,11 @@ impl<'a> ComponentColumns<'a> {
             Component::Handle { part } => ComponentColumns {
                 part: Some(part),
                 ..kind("handle")
+            },
+            Component::Custom { design, slots } => ComponentColumns {
+                design: Some(&design.name),
+                slots,
+                ..kind("custom")
             },
         }
     }
@@ -997,6 +1024,41 @@ impl Repository {
             .collect()
     }
 
+    /// Every design as a template's component sees it, by id.
+    async fn custom_designs(&self) -> Result<HashMap<i64, CustomDesign>> {
+        Ok(self
+            .list_designs()
+            .await?
+            .into_iter()
+            .map(|(saved, width)| {
+                let design = CustomDesign {
+                    name: saved.item.name.clone(),
+                    drawn_at: width,
+                    drawing: Box::new(saved.item),
+                };
+                (saved.id.0, design)
+            })
+            .collect())
+    }
+
+    /// Every design, ready to place on a template (the editor's tray).
+    pub async fn list_custom_designs(&self) -> Result<Vec<CustomDesign>> {
+        let mut designs: Vec<_> = self.custom_designs().await?.into_values().collect();
+        designs.sort_by_key(|d| d.name.to_lowercase());
+        Ok(designs)
+    }
+
+    /// The names of the templates that use design `id`.
+    pub async fn templates_using_design(&self, id: TemplateId) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT DISTINCT t.name FROM components c JOIN templates t ON t.id = c.template_id
+             WHERE c.design_id = ? ORDER BY t.name",
+        )
+        .bind(id.0)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     /// `designs`: Some(true) only component designs, Some(false) only
     /// templates, None both.
     async fn load_templates(
@@ -1038,15 +1100,25 @@ impl Repository {
         // Each part column comes back as its zone's name (LEFT JOINs: most
         // components use only some of them).
         let components: Vec<ComponentRow> = sqlx::query_as(
-            "SELECT c.template_id, c.label, c.kind, c.at, c.length, c.end_style, c.half,
-                    c.count, c.split_at, a.name AS part, b.name AS part_b,
-                    m.name AS metal, c.metal_hex
+            "SELECT c.id, c.template_id, c.design_id, c.label, c.kind, c.at, c.length,
+                    c.end_style, c.half, c.count, c.split_at, a.name AS part,
+                    b.name AS part_b, m.name AS metal, c.metal_hex
              FROM components c
                   LEFT JOIN zones a ON a.id = c.part_zone_id
                   LEFT JOIN zones b ON b.id = c.part_b_zone_id
                   LEFT JOIN zones m ON m.id = c.metal_zone_id
              WHERE ?1 IS NULL OR c.template_id = ?1
              ORDER BY c.template_id, c.position",
+        )
+        .bind(only)
+        .fetch_all(&mut *tx)
+        .await?;
+        // Which part fills each slot of a custom component (M4g-2).
+        let slot_rows: Vec<(i64, String, String)> = sqlx::query_as(
+            "SELECT s.component_id, s.slot, z.name
+             FROM component_slots s JOIN zones z ON z.id = s.zone_id
+             WHERE ?1 IS NULL OR s.template_id = ?1
+             ORDER BY s.component_id, s.rowid",
         )
         .bind(only)
         .fetch_all(&mut *tx)
@@ -1075,10 +1147,29 @@ impl Repository {
                 .map(|row| Ok((row.template_id, row.into_model()?)))
                 .collect::<Result<Vec<_>>>()?,
         );
+        // Only the components of the templates asked for (the query above
+        // reads every template's when `only` is None).
+        let loaded: std::collections::HashSet<i64> = templates.iter().map(|t| t.0).collect();
+        let components: Vec<ComponentRow> = components
+            .into_iter()
+            .filter(|c| loaded.contains(&c.template_id))
+            .collect();
+        // The maker's designs, only when a component uses one. Designs are
+        // never built from components themselves, so this goes one level deep.
+        let designs = if components.iter().any(|c| c.design_id.is_some()) {
+            Box::pin(self.custom_designs()).await?
+        } else {
+            HashMap::new()
+        };
+        let mut slots = group(
+            slot_rows
+                .into_iter()
+                .map(|(component, slot, part)| (component, (slot, part))),
+        );
         let mut components = group(
             components
                 .into_iter()
-                .map(|row| Ok((row.template_id, row.into_model()?)))
+                .map(|row| Ok((row.template_id, row.into_model(&designs, &mut slots)?)))
                 .collect::<Result<Vec<_>>>()?,
         );
         let mut builds: HashMap<i64, Build> = builds
@@ -1151,12 +1242,14 @@ impl Repository {
         Ok(())
     }
 
-    /// Deletes a template; its zones and pieces go with it (CASCADE).
+    /// Deletes a template; its zones and pieces go with it (CASCADE). A
+    /// component design that a template uses is refused (`InUse`).
     pub async fn delete_template(&self, id: TemplateId) -> Result<()> {
         let done = sqlx::query("DELETE FROM templates WHERE id = ?")
             .bind(id.0)
             .execute(&self.pool)
-            .await?;
+            .await
+            .map_err(|e| in_use(e, "component design", id.0))?;
         if done.rows_affected() == 0 {
             return Err(DbError::NotFound {
                 what: "template",
@@ -1301,11 +1394,27 @@ async fn insert_parts(
                 Some(Fill::Fixed(hex)) => (None, Some(hex.as_str())),
                 None => (None, None),
             };
-            sqlx::query(
+            let design_id: Option<i64> = match c.design {
+                Some(name) => Some(
+                    sqlx::query_scalar(
+                        "SELECT t.id FROM templates t
+                         JOIN component_designs d ON d.template_id = t.id WHERE t.name = ?",
+                    )
+                    .bind(name)
+                    .fetch_optional(&mut *tx)
+                    .await?
+                    .ok_or_else(|| {
+                        DbError::Invalid(format!("The component \"{name}\" no longer exists."))
+                    })?,
+                ),
+                None => None,
+            };
+            let component_id: i64 = sqlx::query_scalar(
                 "INSERT INTO components
                      (template_id, position, label, kind, at, length, end_style, half, count,
-                      split_at, part_zone_id, part_b_zone_id, metal_zone_id, metal_hex)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                      split_at, part_zone_id, part_b_zone_id, metal_zone_id, metal_hex,
+                      design_id)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
             )
             .bind(template_id)
             .bind(position as i64)
@@ -1321,8 +1430,21 @@ async fn insert_parts(
             .bind(part_b)
             .bind(metal)
             .bind(metal_hex)
-            .execute(&mut *tx)
+            .bind(design_id)
+            .fetch_one(&mut *tx)
             .await?;
+            for (slot, part) in c.slots {
+                sqlx::query(
+                    "INSERT INTO component_slots (component_id, slot, template_id, zone_id)
+                     VALUES (?, ?, ?, ?)",
+                )
+                .bind(component_id)
+                .bind(slot.trim())
+                .bind(template_id)
+                .bind(zone_id(part, label)?)
+                .execute(&mut *tx)
+                .await?;
+            }
         }
     }
 
@@ -1824,5 +1946,73 @@ mod tests {
                 .unwrap()
                 .is_foreign_key_violation()
         );
+    }
+
+    #[tokio::test]
+    async fn the_makers_own_components_are_stored_by_link() {
+        let db = seeded().await;
+        let tri = crate::fixtures::triangle_design();
+        let design_id = db.create_design(&tri.drawing, tri.drawn_at).await.unwrap();
+        let designs = db.list_custom_designs().await.unwrap();
+        assert_eq!(designs, vec![tri.clone()]);
+
+        // Placed on the Fi collar, its slot filled by Strap A.
+        let id = TemplateId(5);
+        let mut t = db.get_template(id).await.unwrap().item;
+        t.build.as_mut().unwrap().components.push(Placed::new(
+            "Tri",
+            150,
+            Component::Custom {
+                design: designs[0].clone(),
+                slots: vec![("Main".into(), "Strap A".into())],
+            },
+        ));
+        db.update_template(id, &t).await.unwrap();
+        assert_eq!(db.get_template(id).await.unwrap().item, t);
+        assert_eq!(count(&db, "component_slots").await, 1);
+        assert_eq!(
+            db.templates_using_design(design_id).await.unwrap(),
+            vec![t.name.clone()]
+        );
+
+        // Editing the design changes the template: only the link is stored.
+        let mut changed = (*tri.drawing).clone();
+        changed.pieces[0].shape = Shape::Circle {
+            cx: 80,
+            cy: 40,
+            r: 6,
+        };
+        db.update_template(design_id, &changed).await.unwrap();
+        let again = db.get_template(id).await.unwrap().item;
+        let Component::Custom { design, .. } =
+            &again.build.as_ref().unwrap().components[7].component
+        else {
+            panic!("the custom component");
+        };
+        assert_eq!(
+            design.drawing.pieces[0].shape,
+            Shape::Circle {
+                cx: 80,
+                cy: 40,
+                r: 6
+            }
+        );
+
+        // In use: can't be deleted. Saving the template again (slots replaced
+        // with the components) works; once unused, the design can go.
+        assert!(matches!(
+            db.delete_template(design_id).await,
+            Err(DbError::InUse {
+                what: "component design",
+                ..
+            })
+        ));
+        db.update_template(id, &again).await.unwrap();
+        assert_eq!(count(&db, "component_slots").await, 1);
+        let mut without = again.clone();
+        without.build.as_mut().unwrap().components.pop();
+        db.update_template(id, &without).await.unwrap();
+        assert_eq!(count(&db, "component_slots").await, 0);
+        db.delete_template(design_id).await.unwrap();
     }
 }

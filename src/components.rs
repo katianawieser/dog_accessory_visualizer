@@ -174,6 +174,32 @@ pub enum Component {
     Handle {
         part: String,
     },
+    /// One of the maker's own component designs (M4g), with the template
+    /// part that fills each of its color slots: (slot, part).
+    Custom {
+        design: CustomDesign,
+        slots: Vec<(String, String)>,
+    },
+}
+
+/// A maker's own component design (M4g, see `designs.rs`), as placed on a
+/// template: its name (how templates refer to it, like palettes), the strap
+/// width it's drawn at, and its drawing (a small template whose parts are
+/// the color slots, drawn around the canvas centre). Embedded so a build
+/// stays pure and can draw itself; loaded fresh from the design each time,
+/// so editing a design changes every template that uses it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomDesign {
+    pub name: String,
+    pub drawn_at: StrapWidth,
+    pub drawing: Box<Template>,
+}
+
+impl CustomDesign {
+    /// The design's color slots, in order.
+    pub fn slots(&self) -> impl Iterator<Item = &Zone> {
+        self.drawing.zones.iter()
+    }
 }
 
 impl Component {
@@ -198,6 +224,7 @@ impl Component {
             Component::HoleRow { .. } => "Holes",
             Component::Clip { .. } => "Clip",
             Component::Handle { .. } => "Handle",
+            Component::Custom { .. } => "Your component",
         }
     }
 
@@ -241,6 +268,7 @@ impl Component {
                 parts
             }
             Component::HoleRow { .. } => vec![],
+            Component::Custom { slots, .. } => slots.iter().map(|(_, part)| strap(part)).collect(),
         }
     }
 
@@ -280,6 +308,7 @@ impl Component {
                 names
             }
             Component::HoleRow { .. } => vec![],
+            Component::Custom { slots, .. } => slots.iter_mut().map(|(_, part)| part).collect(),
         }
     }
 }
@@ -854,6 +883,77 @@ impl Pen {
         self.push(label, Raw::Circle(cx, cy, r), fill, ring);
     }
 
+    /// A maker's own design: each of its shapes scaled by the ratio of this
+    /// strap's width to the design's, moved so the design's anchor (its
+    /// canvas centre) sits at `at` on the strap's middle line, and turned
+    /// for a strap that hangs down. A slot becomes the part that fills it; a
+    /// slot with no part keeps its own name, which the template's checks
+    /// then report ("uses the part \"Main\", which doesn't exist").
+    fn custom(&mut self, placed: &Placed, design: &CustomDesign, slots: &[(String, String)]) {
+        let k = self.w / f64::from(design.drawn_at.mm());
+        let (ax, ay) = crate::designs::anchor(&design.drawing);
+        let at = f64::from(placed.at);
+        // Design x is along the strap, y across it.
+        let along = |x: u32| at + (f64::from(x) - f64::from(ax)) * k;
+        let across = |y: u32| (f64::from(y) - f64::from(ay)) * k;
+        let size = |n: u32| f64::from(n) * k;
+        let vertical = self.axis == Axis::Vertical;
+        // On a vertical strap, along is y and across is x (a transpose).
+        let place = |x: f64, y: f64, w: f64, h: f64| {
+            if vertical { (y, x, h, w) } else { (x, y, w, h) }
+        };
+        let turn = |side: Side| {
+            if !vertical {
+                return side;
+            }
+            match side {
+                Side::Left => Side::Top,
+                Side::Right => Side::Bottom,
+                Side::Top => Side::Left,
+                Side::Bottom => Side::Right,
+            }
+        };
+        for piece in &design.drawing.pieces {
+            let shape = match piece.shape {
+                Shape::Rect { x, y, w, h } => {
+                    let (x, y, w, h) = place(along(x), across(y), size(w), size(h));
+                    Raw::Rect(x, y, w, h)
+                }
+                Shape::RoundedEnd { x, y, w, h, end } => {
+                    let (x, y, w, h) = place(along(x), across(y), size(w), size(h));
+                    Raw::RoundedEnd(x, y, w, h, turn(end))
+                }
+                Shape::Triangle { x, y, w, h, points } => {
+                    let (x, y, w, h) = place(along(x), across(y), size(w), size(h));
+                    Raw::Triangle(x, y, w, h, turn(points))
+                }
+                Shape::Circle { cx, cy, r } => {
+                    let (x, y, _, _) = place(along(cx), across(cy), 0.0, 0.0);
+                    Raw::Circle(x, y, size(r))
+                }
+                Shape::RoundedRect { x, y, w, h, r } => {
+                    let (x, y, w, h) = place(along(x), across(y), size(w), size(h));
+                    Raw::RoundedRect(x, y, w, h, size(r))
+                }
+                Shape::Clipped { x, y, w, h, cut } => {
+                    let (x, y, w, h) = place(along(x), across(y), size(w), size(h));
+                    Raw::Clipped(x, y, w, h, size(cut))
+                }
+            };
+            let fill = match &piece.fill {
+                Fill::Zone(slot) => Fill::Zone(
+                    slots
+                        .iter()
+                        .find(|(s, _)| crate::models::same_name(s, slot))
+                        .map_or_else(|| slot.clone(), |(_, part)| part.clone()),
+                ),
+                fixed @ Fill::Fixed(_) => fixed.clone(),
+            };
+            let label = format!("{} · {}", placed.label, piece.label);
+            self.push(label, shape, &fill, piece.ring.map(size));
+        }
+    }
+
     /// The thickness of metal rings (D-rings, buckle frames).
     fn wire(&self) -> f64 {
         (self.w * 0.14).max(1.5)
@@ -1032,6 +1132,7 @@ impl Pen {
                 let loop_ = span(a, w * 7.0, w * 2.6);
                 self.rounded_rect(name(""), loop_, w * 1.3, &part(strap), Some(w));
             }
+            Component::Custom { design, slots } => self.custom(placed, design, slots),
         }
     }
 }
@@ -1293,6 +1394,60 @@ mod tests {
             start_build(&built, StrapWidth::W1, Axis::Vertical, 9, "X", "Y"),
             built
         );
+    }
+
+    #[test]
+    fn a_custom_component_is_scaled_to_the_strap_and_turned_for_a_leash() {
+        let custom = |axis, origin| Build {
+            width: StrapWidth::W1, // 25 mm: 25/16 times the design
+            axis,
+            origin,
+            components: vec![Placed::new(
+                "Tri",
+                100,
+                Component::Custom {
+                    design: crate::fixtures::triangle_design(),
+                    slots: vec![("Main".into(), "Strap".into())],
+                },
+            )],
+        };
+        let across = custom(Axis::Horizontal, (0, 50)).pieces();
+        assert_eq!(across.len(), 1);
+        assert_eq!(across[0].label, "Tri · Point");
+        assert_eq!(
+            across[0].fill,
+            Fill::Zone("Strap".into()),
+            "the slot's part"
+        );
+        // 16 × 16 at 5/8" is 25 × 25 at 1", its middle on the anchor (at 100).
+        assert_eq!(
+            across[0].shape,
+            Shape::Triangle {
+                x: 88,
+                y: 38,
+                w: 25,
+                h: 25,
+                points: Side::Right
+            }
+        );
+        // Hanging down: along is y, and the point turns to the bottom.
+        let down = custom(Axis::Vertical, (50, 0)).pieces();
+        assert_eq!(
+            down[0].shape,
+            Shape::Triangle {
+                x: 38,
+                y: 88,
+                w: 25,
+                h: 25,
+                points: Side::Bottom
+            }
+        );
+        // An unfilled slot keeps its name, so the template's checks name it.
+        let mut empty = custom(Axis::Horizontal, (0, 50));
+        if let Component::Custom { slots, .. } = &mut empty.components[0].component {
+            slots.clear();
+        }
+        assert_eq!(empty.pieces()[0].fill, Fill::Zone("Main".into()));
     }
 
     fn all_builds(width: StrapWidth) -> Vec<(&'static str, Build)> {

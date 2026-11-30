@@ -36,9 +36,10 @@ use super::forms::{FormData, OptionView, size};
 use super::palettes::ChipView;
 use super::{AppError, AppState, render};
 use crate::component_rows::{
-    ComponentRow, KINDS, STRAP_ENDS, add_component, apply_drawing, row_of_each_component, ungroup,
+    ComponentRow, DESIGN_PREFIX, KINDS, STRAP_ENDS, add_component, apply_drawing,
+    row_of_each_component, ungroup,
 };
-use crate::components::{self, Axis, Build, StrapWidth};
+use crate::components::{self, Axis, Build, CustomDesign, StrapWidth};
 use crate::db::DbError;
 use crate::designs;
 use crate::editing::{
@@ -591,6 +592,7 @@ struct EditPage {
     base: String,
     /// A component design: the strap width choices it can be drawn at.
     design: Option<Vec<OptionView>>,
+    delete_errors: Vec<String>,
     name: String,
     /// The saved template has problems.
     draft: bool,
@@ -615,15 +617,18 @@ struct EditPage {
 struct BuildView {
     widths: Vec<OptionView>,
     components: Vec<ComponentView>,
-    /// (kind key, label) of each kind the tray offers.
-    tray: Vec<(&'static str, &'static str)>,
+    /// (value, label) of each tray button.
+    tray: Vec<(String, String)>,
 }
 
 /// One component row, with its choices.
 struct ComponentView {
     index: usize,
     row: ComponentRow,
-    kind: &'static str,
+    /// "Keeper", or for the maker's own: "Your component: Triangle keeper".
+    kind: String,
+    /// A custom component's color slots: (index, slot, part choices).
+    slots: Vec<(usize, String, Vec<OptionView>)>,
     /// What the part boxes are called for this kind.
     part_label: &'static str,
     part_b_label: &'static str,
@@ -659,17 +664,28 @@ fn part_options(template: &Product, chosen: &str) -> Vec<OptionView> {
     options
 }
 
-/// The kinds the component tray offers: (key, label).
-fn tray() -> Vec<(&'static str, &'static str)> {
+/// The tray's buttons, (value, label): the built-in kinds, then the
+/// maker's own designs (M4g-2).
+fn tray(designs: &[CustomDesign]) -> Vec<(String, String)> {
     KINDS
         .iter()
         .filter(|k| k.in_tray)
-        .map(|k| (k.key, k.label))
+        .map(|k| (k.key.to_string(), k.label.to_string()))
+        .chain(
+            designs
+                .iter()
+                .map(|d| (format!("{DESIGN_PREFIX}{}", d.name), d.name.clone())),
+        )
         .collect()
 }
 
 impl BuildView {
-    fn of(build: &Build, template: &Product, rows: Vec<ComponentRow>) -> BuildView {
+    fn of(
+        build: &Build,
+        template: &Product,
+        rows: Vec<ComponentRow>,
+        designs: &[CustomDesign],
+    ) -> BuildView {
         BuildView {
             widths: StrapWidth::ALL
                 .iter()
@@ -690,7 +706,19 @@ impl BuildView {
                     };
                     ComponentView {
                         index,
-                        kind: row.kind().map_or("Unknown", |k| k.label),
+                        kind: match row.kind() {
+                            Some(k) if k.key == "custom" => format!("{}: {}", k.label, row.design),
+                            Some(k) => k.label.to_string(),
+                            None => "Unknown".to_string(),
+                        },
+                        slots: row
+                            .slots
+                            .iter()
+                            .enumerate()
+                            .map(|(j, (slot, part))| {
+                                (j, slot.clone(), part_options(template, part))
+                            })
+                            .collect(),
                         part_label,
                         part_b_label,
                         parts: part_options(template, &row.part),
@@ -702,7 +730,7 @@ impl BuildView {
                     }
                 })
                 .collect(),
-            tray: tray(),
+            tray: tray(designs),
         }
     }
 }
@@ -717,7 +745,7 @@ struct StrapStartView {
     errors: Vec<String>,
     /// The component tray, as on a built template: each button starts the
     /// strap AND adds that component.
-    tray: Vec<(&'static str, &'static str)>,
+    tray: Vec<(String, String)>,
 }
 
 /// The name a new strap part gets.
@@ -739,7 +767,11 @@ fn axis_of(key: &str) -> Option<Axis> {
 impl StrapStartView {
     /// The form as typed (`kept`), or with its defaults: 5/8", across, a
     /// collar's length, the part called "Strap" if there is one, else new.
-    fn of(template: &Product, kept: Option<(StrapStartFields, Vec<String>)>) -> StrapStartView {
+    fn of(
+        template: &Product,
+        kept: Option<(StrapStartFields, Vec<String>)>,
+        designs: &[CustomDesign],
+    ) -> StrapStartView {
         let (fields, errors) = kept.unwrap_or_else(|| {
             let fields = StrapStartFields {
                 width: StrapWidth::W5_8.key().into(),
@@ -777,7 +809,7 @@ impl StrapStartView {
             length: fields.length,
             parts,
             errors,
-            tray: tray(),
+            tray: tray(designs),
         }
     }
 }
@@ -797,6 +829,8 @@ struct Kept {
     parts: Option<(Vec<PartRow>, Vec<String>)>,
     pieces: Option<KeptPieces>,
     strap: Option<(StrapStartFields, Vec<String>)>,
+    /// Why the template (a design in use) can't be deleted.
+    delete: Vec<String>,
 }
 
 /// The shapes form as sent, its problems, and (from Preview or a move,
@@ -878,9 +912,10 @@ async fn edit_page(
         None => (PieceRow::of(template), None, vec![], None),
     };
     let drawn_components = component_rows.as_deref().map(row_of_each_component);
+    let designs = state.db.list_custom_designs().await?;
     let build = template.build.as_ref().map(|b| {
         let rows = component_rows.unwrap_or_else(|| ComponentRow::of(b));
-        BuildView::of(b, template, rows)
+        BuildView::of(b, template, rows, &designs)
     });
     // What's drawn: the unsaved shapes if previewing, else the saved template.
     let live = match &unsaved {
@@ -917,7 +952,7 @@ async fn edit_page(
             draft: !template.problems(&palettes).is_empty(),
             live,
             strap_start: (template.build.is_none() && design.is_none())
-                .then(|| StrapStartView::of(template, kept.strap)),
+                .then(|| StrapStartView::of(template, kept.strap, &designs)),
             design: design.map(|width| {
                 StrapWidth::ALL
                     .iter()
@@ -929,6 +964,7 @@ async fn edit_page(
                     .collect()
             }),
             base,
+            delete_errors: kept.delete,
             build,
             settings,
             settings_errors,
@@ -1037,15 +1073,16 @@ pub async fn shapes(
     let form = FormData::new(pairs);
     let mut rows = form.piece_rows();
     let mut components = form.component_rows();
+    let designs = state.db.list_custom_designs().await?;
     if let Some(components) = &mut components {
         // The tray: `add_component=keeper`.
-        add_component(&template, components, &form.text("add_component"));
+        add_component(&template, components, &form.text("add_component"), &designs);
     }
     // A row's Ungroup button: `ungroup=4`.
     let mut refused = Vec::new();
     if let (Some(components), Ok(index)) = (&mut components, form.text("ungroup").parse::<usize>())
     {
-        if let Err(problems) = ungroup(&template, components, &mut rows, index) {
+        if let Err(problems) = ungroup(&template, components, &mut rows, index, &designs) {
             refused = problems;
         }
     }
@@ -1059,7 +1096,7 @@ pub async fn shapes(
     }
     let save = action == "save";
 
-    let (errors, unsaved) = match apply_drawing(&template, components.as_deref(), &rows) {
+    let (errors, unsaved) = match apply_drawing(&template, components.as_deref(), &rows, &designs) {
         Ok(changed) if save => match state.db.update_template(id, &changed).await {
             Ok(()) => {
                 let (base, _) = place_of(&state, id).await?;
@@ -1104,7 +1141,8 @@ pub async fn shapes_preview(
     let form = FormData::new(pairs);
     let rows = form.piece_rows();
     let components = form.component_rows();
-    let panel = match apply_drawing(&template, components.as_deref(), &rows) {
+    let designs = state.db.list_custom_designs().await?;
+    let panel = match apply_drawing(&template, components.as_deref(), &rows, &designs) {
         Ok(changed) => LivePanel {
             unsaved: changed != template,
             errors: vec![],
@@ -1191,10 +1229,11 @@ pub async fn start_strap(
             if !kind.is_empty() {
                 let build = changed.build.as_ref().expect("start_build made one");
                 let mut rows = ComponentRow::of(build);
-                let index =
-                    add_component(&changed, &mut rows, &kind).ok_or(AppError::BadRequest)?;
+                let designs = state.db.list_custom_designs().await?;
+                let index = add_component(&changed, &mut rows, &kind, &designs)
+                    .ok_or(AppError::BadRequest)?;
                 // A ready-made row on a fresh strap always applies.
-                changed = crate::component_rows::apply_components(&changed, &rows)
+                changed = crate::component_rows::apply_components(&changed, &rows, &designs)
                     .map_err(|e| AppError::Internal(e.join(" ")))?;
                 anchor = format!("comp-{index}");
             }
@@ -1220,8 +1259,24 @@ pub async fn delete(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Response, AppError> {
-    let (_, design) = place_of(&state, TemplateId(id)).await?;
-    state.db.delete_template(TemplateId(id)).await?;
+    let id = TemplateId(id);
+    let (_, design) = place_of(&state, id).await?;
+    if design.is_some() {
+        let users = state.db.templates_using_design(id).await?;
+        if !users.is_empty() {
+            let message = format!(
+                "This component can't be deleted while these templates use it: {}. \
+                 Remove it from them first.",
+                users.join(", ")
+            );
+            let kept = Kept {
+                delete: vec![message],
+                ..Kept::default()
+            };
+            return edit_page(&state, id, StatusCode::CONFLICT, kept).await;
+        }
+    }
+    state.db.delete_template(id).await?;
     let list = if design.is_some() {
         "/components"
     } else {

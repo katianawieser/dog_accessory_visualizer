@@ -135,6 +135,17 @@
               <input type="number" name="comp_count_{{ i }}" value="{{ c.row.count }}" min="1" max="30" inputmode="numeric" form="shapes-form"></label>
             {% endif %}
           </div>
+          {% if c.row.uses("slots") %}
+          <input type="hidden" name="comp_design_{{ i }}" value="{{ c.row.design }}" form="shapes-form">
+          <input type="hidden" name="comp_slots_{{ i }}" value="{{ c.slots.len() }}" form="shapes-form">
+          <div class="piece-line">
+            {% for (j, slot, options) in c.slots %}
+            <input type="hidden" name="comp_slot_{{ i }}_{{ j }}" value="{{ slot }}" form="shapes-form">
+            <label class="f wide">{{ slot }}
+              <select name="comp_slotpart_{{ i }}_{{ j }}" form="shapes-form">{% for o in options %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></label>
+            {% endfor %}
+          </div>
+          {% endif %}
           {% if c.row.uses("part") || c.row.uses("hardware") || c.row.uses("split") %}
           <div class="piece-line">
             {% if c.row.uses("part") %}
@@ -277,6 +288,8 @@
   </section>
 </div>
 
+{% let errors = delete_errors %}
+{% include "form_errors.html" %}
 <div class="actions">
   {% if design.is_none() %}<a href="/templates/new?from={{ id }}" role="button" class="secondary outline">Duplicate</a>{% endif %}
   <form method="post" action="{{ base }}/delete" onsubmit="return confirm('Delete this {% if design.is_some() %}component{% else %}template{% endif %}?')">

@@ -23,7 +23,7 @@
 //! part, metal takes the part the other hardware uses. The maker can then
 //! give it its own part.
 
-use crate::components::{Build, Component, Half, Material, Placed, Split, StrapEnd};
+use crate::components::{Build, Component, CustomDesign, Half, Material, Placed, Split, StrapEnd};
 use crate::editing::{FIXED, MAX_SIZE, PieceRow, apply_pieces, part_fill};
 use crate::models::{Fill, Hex, Template, same_name};
 
@@ -48,7 +48,7 @@ const fn kind(key: &'static str, label: &'static str, uses: &'static str) -> Kin
 }
 
 /// Every kind, in tray order.
-pub const KINDS: [KindChoice; 13] = [
+pub const KINDS: [KindChoice; 14] = [
     KindChoice {
         in_tray: false,
         ..kind("strap", "Strap", "length end part split part_b")
@@ -65,7 +65,16 @@ pub const KINDS: [KindChoice; 13] = [
     kind("quick_release_end", "Quick release (end)", "hardware"),
     kind("clip", "Clip", "hardware"),
     kind("handle", "Handle", "part"),
+    // The maker's own designs (M4g): the tray lists each design instead
+    // (`design:Name`, see [`DESIGN_PREFIX`]).
+    KindChoice {
+        in_tray: false,
+        ..kind("custom", "Your component", "slots")
+    },
 ];
+
+/// The tray's value for one of the maker's designs: `design:Triangle keeper`.
+pub const DESIGN_PREFIX: &str = "design:";
 
 /// The strap end choices (also the database's words).
 pub const STRAP_ENDS: [(&str, &str); 3] = [
@@ -105,6 +114,11 @@ pub struct ComponentRow {
     pub hex: String,
     /// How many holes.
     pub count: String,
+    /// One of the maker's designs (kind "custom"): its name.
+    pub design: String,
+    /// For a design, the part chosen for each of its color slots:
+    /// (slot, part), in the design's slot order.
+    pub slots: Vec<(String, String)>,
     pub remove: bool,
 }
 
@@ -205,6 +219,11 @@ impl ComponentRow {
                 row.part = part.clone();
                 "handle"
             }
+            Component::Custom { design, slots } => {
+                row.design = design.name.clone();
+                row.slots = slot_rows(design, slots);
+                "custom"
+            }
         }
         .into();
         row
@@ -225,6 +244,21 @@ impl ComponentRow {
             _ => uses_kind,
         }
     }
+}
+
+/// The design's slots, each with its chosen part (empty if none).
+fn slot_rows(design: &CustomDesign, chosen: &[(String, String)]) -> Vec<(String, String)> {
+    design
+        .slots()
+        .map(|slot| {
+            let part = chosen
+                .iter()
+                .find(|(s, _)| same_name(s, &slot.name))
+                .map(|(_, p)| p.clone())
+                .unwrap_or_default();
+            (slot.name.clone(), part)
+        })
+        .collect()
 }
 
 fn end_key(end: StrapEnd) -> &'static str {
@@ -248,15 +282,22 @@ fn end_of(key: &str) -> Option<StrapEnd> {
 // The tray
 // ---------------------------------------------------------------------------
 
-/// Append a new component of `kind` (a key from [`KINDS`], not the strap);
-/// returns its row index, or None for an unknown kind or a template that
-/// isn't built from components.
+/// Append a new component of `kind` (a key from [`KINDS`], not the strap,
+/// or `design:Name` for one of `designs`); returns its row index, or None
+/// for an unknown kind or a template that isn't built from components.
 pub fn add_component(
     template: &Template,
     rows: &mut Vec<ComponentRow>,
     kind: &str,
+    designs: &[CustomDesign],
 ) -> Option<usize> {
-    let row = new_component(template, rows, kind)?;
+    let row = match kind.strip_prefix(DESIGN_PREFIX) {
+        Some(name) => {
+            let design = designs.iter().find(|d| same_name(&d.name, name))?;
+            new_custom(template, rows, design)?
+        }
+        None => new_component(template, rows, kind)?,
+    };
     rows.push(row);
     Some(rows.len() - 1)
 }
@@ -329,6 +370,46 @@ fn new_component(template: &Template, rows: &[ComponentRow], kind: &str) -> Opti
     })
 }
 
+/// A new row for one of the maker's designs, halfway along the strap. Each
+/// slot gets the template's part of the same name if there is one, else
+/// the strap's part if that offers the slot's palette, else the first part
+/// that does, else the strap's part.
+fn new_custom(
+    template: &Template,
+    rows: &[ComponentRow],
+    design: &CustomDesign,
+) -> Option<ComponentRow> {
+    let strap = new_component(template, rows, "keeper")?; // its place and part
+    let strap_part = template.zone(&strap.part);
+    let slots = design
+        .slots()
+        .map(|slot| {
+            let part = template
+                .zone(&slot.name)
+                .or(strap_part.filter(|z| same_name(&z.palette, &slot.palette)))
+                .or_else(|| {
+                    template
+                        .zones
+                        .iter()
+                        .find(|z| same_name(&z.palette, &slot.palette))
+                })
+                .or(strap_part)
+                .map(|z| z.name.clone())
+                .unwrap_or_default();
+            (slot.name.clone(), part)
+        })
+        .collect();
+    Some(ComponentRow {
+        kind: "custom".into(),
+        label: unique_label(rows, &design.name),
+        at: strap.at,
+        design: design.name.clone(),
+        slots,
+        hex: DEFAULT_METAL.into(),
+        ..ComponentRow::default()
+    })
+}
+
 /// The hardware a new component uses: the part the build's other metal
 /// uses (else a part named like "Hardware"), else a fixed metal grey.
 fn default_hardware(template: &Template, build: &Build) -> (String, String) {
@@ -374,6 +455,7 @@ fn unique_label(rows: &[ComponentRow], base: &str) -> String {
 pub fn apply_components(
     template: &Template,
     rows: &[ComponentRow],
+    designs: &[CustomDesign],
 ) -> Result<Template, Vec<String>> {
     let Some(build) = &template.build else {
         return if rows.is_empty() {
@@ -441,6 +523,25 @@ pub fn apply_components(
         let part_a = uses("part").then(|| part(&row.part, "part"));
         let part_b = (uses("part_b") && (row.kind != "strap" || split.is_some()))
             .then(|| part(&row.part_b, "second part"));
+        // One of the maker's designs, with the part chosen for each slot.
+        let custom = if uses("slots") {
+            designs
+                .iter()
+                .find(|d| same_name(&d.name, &row.design))
+                .map(|design| {
+                    let slots: Vec<(String, String)> = slot_rows(design, &row.slots)
+                        .into_iter()
+                        .map(|(slot, name)| {
+                            let what = format!("part for \"{slot}\"");
+                            let filled = part(&name, &what);
+                            (slot, filled)
+                        })
+                        .collect();
+                    (design, slots)
+                })
+        } else {
+            None
+        };
         let hardware = if !uses("hardware") {
             None
         } else if row.hardware == FIXED {
@@ -509,6 +610,19 @@ pub fn apply_components(
             "hole_row" => Some(Component::HoleRow {
                 count: count.unwrap_or(1),
             }),
+            "custom" => match custom {
+                Some((design, slots)) => Some(Component::Custom {
+                    design: design.clone(),
+                    slots,
+                }),
+                None => {
+                    problems.push(format!(
+                        "{which}: the component \"{}\" no longer exists; remove this row.",
+                        row.design.trim()
+                    ));
+                    None
+                }
+            },
             _ => {
                 problems.push(format!("{which}: unknown kind of component."));
                 None
@@ -543,9 +657,10 @@ pub fn apply_drawing(
     template: &Template,
     components: Option<&[ComponentRow]>,
     pieces: &[PieceRow],
+    designs: &[CustomDesign],
 ) -> Result<Template, Vec<String>> {
     let built = match components {
-        Some(rows) => apply_components(template, rows),
+        Some(rows) => apply_components(template, rows, designs),
         None => Ok(template.clone()),
     };
     // Check the shapes either way, so every problem is listed at once.
@@ -582,6 +697,7 @@ pub fn ungroup(
     components: &mut Vec<ComponentRow>,
     pieces: &mut Vec<PieceRow>,
     index: usize,
+    designs: &[CustomDesign],
 ) -> Result<usize, Vec<String>> {
     let Some(row) = components.get(index) else {
         return Err(vec![
@@ -599,7 +715,7 @@ pub fn ungroup(
             row.label.trim()
         )]);
     }
-    let built = apply_components(template, components)?;
+    let built = apply_components(template, components, designs)?;
     let build = built
         .build
         .as_ref()
@@ -643,7 +759,7 @@ mod tests {
             let rows = ComponentRow::of(build);
             assert_eq!(rows.len(), build.components.len());
             assert_eq!(
-                apply_components(&template, &rows),
+                apply_components(&template, &rows, &[]),
                 Ok(template.clone()),
                 "{}",
                 template.name
@@ -668,8 +784,8 @@ mod tests {
                 assert_eq!(row.uses(field), !value.is_empty(), "{} {field}", row.kind);
             }
         }
-        // Every kind appears in the examples.
-        for kind in KINDS.iter() {
+        // Every built-in kind appears in the examples.
+        for kind in KINDS.iter().filter(|k| k.key != "custom") {
             assert!(all.iter().any(|r| r.kind == kind.key), "{}", kind.key);
         }
     }
@@ -680,7 +796,7 @@ mod tests {
         let mut rows = ComponentRow::of(template.build.as_ref().unwrap());
         row(&mut rows, "Nameplate").at = "150".into();
         row(&mut rows, "Nameplate").part = "fi keeper a".into(); // any case
-        let changed = apply_components(&template, &rows).unwrap();
+        let changed = apply_components(&template, &rows, &[]).unwrap();
         let plate = &changed.build.as_ref().unwrap().components[4];
         assert_eq!(plate.at, 150);
         assert_eq!(
@@ -700,12 +816,12 @@ mod tests {
         let template = fi();
         let mut rows = ComponentRow::of(template.build.as_ref().unwrap());
         row(&mut rows, "Holes").remove = true;
-        let changed = apply_components(&template, &rows).unwrap();
+        let changed = apply_components(&template, &rows, &[]).unwrap();
         let build = changed.build.as_ref().unwrap();
         assert!(build.components.iter().all(|p| p.label != "Holes"));
 
         row(&mut rows, "Strap").remove = true;
-        let problems = apply_components(&template, &rows).unwrap_err();
+        let problems = apply_components(&template, &rows, &[]).unwrap_err();
         assert_eq!(
             problems,
             vec!["Component 1 (\"Strap\"): the strap can't be removed."]
@@ -721,7 +837,7 @@ mod tests {
         row(&mut rows, "Holes").count = "0".into();
         row(&mut rows, "Buckle").label = " ".into();
         row(&mut rows, "Strap").split = String::new(); // one piece now: fine
-        let problems = apply_components(&template, &rows).unwrap_err();
+        let problems = apply_components(&template, &rows, &[]).unwrap_err();
         assert_eq!(
             problems,
             vec![
@@ -739,12 +855,12 @@ mod tests {
         let mut rows = ComponentRow::of(template.build.as_ref().unwrap());
         row(&mut rows, "Strap").part_b = String::new();
         assert_eq!(
-            apply_components(&template, &rows).unwrap_err(),
+            apply_components(&template, &rows, &[]).unwrap_err(),
             vec!["Component 1 (\"Strap\"): choose its second part."]
         );
         // Without a split, the second part isn't needed.
         row(&mut rows, "Strap").split = String::new();
-        let changed = apply_components(&template, &rows).unwrap();
+        let changed = apply_components(&template, &rows, &[]).unwrap();
         let strap = &changed.build.as_ref().unwrap().components[0].component;
         assert!(matches!(strap, Component::Strap { split: None, .. }));
     }
@@ -756,7 +872,7 @@ mod tests {
         row(&mut rows, "D-ring").hardware = FIXED.into();
         row(&mut rows, "D-ring").hex = "#000000".into();
         assert!(row(&mut rows, "D-ring").uses("hex"));
-        let changed = apply_components(&template, &rows).unwrap();
+        let changed = apply_components(&template, &rows, &[]).unwrap();
         let ring = &changed.build.as_ref().unwrap().components[3].component;
         assert_eq!(
             *ring,
@@ -772,7 +888,7 @@ mod tests {
         let mut rows = ComponentRow::of(template.build.as_ref().unwrap());
         let n = rows.len();
 
-        assert_eq!(add_component(&template, &mut rows, "keeper"), Some(n));
+        assert_eq!(add_component(&template, &mut rows, "keeper", &[]), Some(n));
         let keeper = &rows[n];
         // "Keeper" is free on this collar (its keeper is the "Strapkeeper").
         assert_eq!(
@@ -781,28 +897,28 @@ mod tests {
         );
         assert_eq!(keeper.part, "Strap A", "the strap's own part");
 
-        add_component(&template, &mut rows, "keeper");
+        add_component(&template, &mut rows, "keeper", &[]);
         assert_eq!(rows[n + 1].label, "Keeper 2");
 
-        add_component(&template, &mut rows, "nameplate");
+        add_component(&template, &mut rows, "nameplate", &[]);
         assert_eq!(rows[n + 2].hardware, "part:Hardware");
-        add_component(&template, &mut rows, "fi_mount");
+        add_component(&template, &mut rows, "fi_mount", &[]);
         assert_eq!(
             (rows[n + 3].part.as_str(), rows[n + 3].part_b.as_str()),
             ("Strap A", "Strap B")
         );
-        add_component(&template, &mut rows, "handle");
+        add_component(&template, &mut rows, "handle", &[]);
         assert_eq!(rows[n + 4].at, "440", "a handle goes at the strap's end");
 
         // Everything added saves and draws.
-        let changed = apply_components(&template, &rows).unwrap();
+        let changed = apply_components(&template, &rows, &[]).unwrap();
         assert_eq!(changed.build.as_ref().unwrap().components.len(), n + 5);
 
         // Not the strap, not nonsense, not a template without components.
-        assert_eq!(add_component(&template, &mut rows, "strap"), None);
-        assert_eq!(add_component(&template, &mut rows, "teapot"), None);
+        assert_eq!(add_component(&template, &mut rows, "strap", &[]), None);
+        assert_eq!(add_component(&template, &mut rows, "teapot", &[]), None);
         let blank = crate::fixtures::leash();
-        assert_eq!(add_component(&blank, &mut Vec::new(), "keeper"), None);
+        assert_eq!(add_component(&blank, &mut Vec::new(), "keeper", &[]), None);
     }
 
     #[test]
@@ -810,7 +926,7 @@ mod tests {
         let template = fi();
         let mut rows = ComponentRow::of(template.build.as_ref().unwrap());
         row(&mut rows, "Strap").length = "200".into();
-        add_component(&template, &mut rows, "rivet");
+        add_component(&template, &mut rows, "rivet", &[]);
         assert_eq!(rows.last().unwrap().at, "100");
     }
 
@@ -822,9 +938,9 @@ mod tests {
         for r in rows.iter_mut().filter(|r| !r.hardware.is_empty()) {
             r.hardware = FIXED.into();
         }
-        template = apply_components(&template, &rows).unwrap();
+        template = apply_components(&template, &rows, &[]).unwrap();
         template.zones.retain(|z| z.name != "Hardware");
-        add_component(&template, &mut rows, "rivet");
+        add_component(&template, &mut rows, "rivet", &[]);
         let rivet = rows.last().unwrap();
         assert_eq!(
             (rivet.hardware.as_str(), rivet.hex.as_str()),
@@ -839,14 +955,14 @@ mod tests {
         row(&mut rows, "Strapkeeper").part = "Nope".into();
         let mut shape = PieceRow::new_shape(&template, 1);
         shape.label = String::new();
-        let problems = apply_drawing(&template, Some(&rows), &[shape.clone()]).unwrap_err();
+        let problems = apply_drawing(&template, Some(&rows), &[shape.clone()], &[]).unwrap_err();
         assert_eq!(problems.len(), 2);
         assert!(problems[0].starts_with("Component 3"));
         assert_eq!(problems[1], "Shape 1 needs a label.");
 
         // No component rows in the form: components untouched.
         shape.label = "Dot".into();
-        let done = apply_drawing(&template, None, &[shape]).unwrap();
+        let done = apply_drawing(&template, None, &[shape], &[]).unwrap();
         assert_eq!(done.build, template.build);
         assert_eq!(done.pieces.len(), 1);
     }
@@ -858,10 +974,10 @@ mod tests {
         rows[2].remove = true; // the strapkeeper: rows and drawn order differ now
         assert_eq!(row_of_each_component(&rows), vec![0, 1, 3, 4, 5, 6]);
         let mut pieces = Vec::new();
-        let saved = apply_components(&template, &rows).unwrap();
+        let saved = apply_components(&template, &rows, &[]).unwrap();
         let before = saved.drawn_pieces();
 
-        let first = ungroup(&template, &mut rows, &mut pieces, 4).unwrap();
+        let first = ungroup(&template, &mut rows, &mut pieces, 4, &[]).unwrap();
         assert_eq!(first, 0);
         let labels: Vec<_> = pieces.iter().map(|p| p.label.as_str()).collect();
         assert_eq!(
@@ -871,7 +987,7 @@ mod tests {
         assert!(rows.iter().all(|r| r.label != "Nameplate"));
 
         // The drawing is the same shapes (the plate now on top of the rest).
-        let after = apply_drawing(&template, Some(&rows), &pieces).unwrap();
+        let after = apply_drawing(&template, Some(&rows), &pieces, &[]).unwrap();
         let mut a = before.clone();
         let mut b = after.drawn_pieces();
         a.sort_by(|x, y| x.label.cmp(&y.label));
@@ -884,13 +1000,67 @@ mod tests {
         );
 
         // Not the strap, not a removed row, not a missing one.
-        assert!(ungroup(&template, &mut rows, &mut pieces, 0).is_err());
-        assert!(ungroup(&template, &mut rows, &mut pieces, 2).is_err());
-        assert!(ungroup(&template, &mut rows, &mut pieces, 99).is_err());
+        assert!(ungroup(&template, &mut rows, &mut pieces, 0, &[]).is_err());
+        assert!(ungroup(&template, &mut rows, &mut pieces, 2, &[]).is_err());
+        assert!(ungroup(&template, &mut rows, &mut pieces, 99, &[]).is_err());
         // Problems elsewhere in the form stop it, and nothing changes.
         rows[1].at = "x".into();
         let (r, p) = (rows.clone(), pieces.clone());
-        assert!(ungroup(&template, &mut rows, &mut pieces, 3).is_err());
+        assert!(ungroup(&template, &mut rows, &mut pieces, 3, &[]).is_err());
         assert_eq!((rows, pieces), (r, p));
+    }
+
+    #[test]
+    fn the_makers_own_components_join_from_the_tray_with_their_slots_filled() {
+        let template = fi();
+        let designs = [crate::fixtures::triangle_design()];
+        let mut rows = ComponentRow::of(template.build.as_ref().unwrap());
+        let n = rows.len();
+        let added = add_component(&template, &mut rows, "design:triangle KEEPER", &designs);
+        assert_eq!(added, Some(n));
+        let row = &rows[n];
+        assert_eq!(
+            (row.kind.as_str(), row.design.as_str()),
+            ("custom", "Triangle keeper")
+        );
+        assert_eq!(row.label, "Triangle keeper");
+        // Slot "Main" offers Biothane: the strap's part offers it too.
+        assert_eq!(row.slots, vec![("Main".to_string(), "Strap A".to_string())]);
+        assert!(row.uses("slots") && !row.uses("part"));
+
+        // It saves, draws, and shows again as the same row.
+        let changed = apply_components(&template, &rows, &designs).unwrap();
+        let build = changed.build.as_ref().unwrap();
+        assert_eq!(ComponentRow::of(build)[n], rows[n]);
+        assert!(
+            build
+                .pieces()
+                .iter()
+                .any(|p| p.label == "Triangle keeper · Point")
+        );
+        assert_eq!(build.using("Strap A").last(), Some(&"Triangle keeper"));
+
+        // A slot can be filled by another part; an unknown one is refused.
+        rows[n].slots[0].1 = "Nameplate".into();
+        assert!(apply_components(&template, &rows, &designs).is_ok());
+        rows[n].slots[0].1 = "Nope".into();
+        assert_eq!(
+            apply_components(&template, &rows, &designs).unwrap_err(),
+            vec![
+                "Component 8 (\"Triangle keeper\"): the part \"Nope\" doesn't exist; choose another."
+            ]
+        );
+        // A design that's gone is explained.
+        rows[n].slots[0].1 = "Strap A".into();
+        assert_eq!(
+            apply_components(&template, &rows, &[]).unwrap_err(),
+            vec![
+                "Component 8 (\"Triangle keeper\"): the component \"Triangle keeper\" no longer exists; remove this row."
+            ]
+        );
+        assert_eq!(
+            add_component(&template, &mut rows, "design:Nope", &designs),
+            None
+        );
     }
 }

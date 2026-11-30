@@ -647,6 +647,37 @@ harness later would need several).
   the live preview keeping the reference strap, saved, listed under
   Components and not under Templates.
 
+### M4g-2: your components on templates
+
+- **`Component::Custom { design, slots }`**: the design (name, drawn-at
+  width, drawing) is embedded so a build stays pure and draws itself;
+  templates refer to a design by name, as zones refer to palettes. `slots`
+  says which template part fills each color slot.
+- **Drawing:** each shape is scaled by `strap width / drawn-at width`
+  around the anchor, which lands at the component's place on the strap's
+  middle line; on a strap that hangs down, along and across swap (a
+  transpose, so a triangle pointing right points down, like the built-ins'
+  `Pen::side`). A slot with no part keeps its name, so the template's
+  checks say "uses the part \"Main\", which doesn't exist".
+- **Storage (migration 0006):** `components` rebuilt with kind `custom` and
+  a `design_id` (only links are stored, so **editing a design changes every
+  template using it**); `component_slots (component, slot, zone)` with the
+  usual two-column foreign key. A design in use can't be deleted (foreign
+  key; the page names the templates, 409).
+- **The tray** lists your designs after the built-ins (`design:Name`), on
+  built templates and in the "Start with a strap" form. A new one is placed
+  halfway along; each slot takes the template part of the same name, else
+  the strap's part if it offers the slot's palette, else the first part
+  that does, else the strap's part. Its row has one part select per slot.
+- **Bug caught on the way:** loading the designs read every template's
+  components (the query isn't filtered when loading "all"), found the
+  custom one, and loaded the designs again: endless recursion, a stack
+  overflow only in the server (tests run with a bigger stack and different
+  data order). Now only the loaded templates' components are read on.
+- Checked on a copy of the real database (migration 0006, every page) and
+  in Firefox: design → tray → slot filled with the strap's part → saved,
+  "Ready"; on a leash the triangle points down the strap.
+
 ## Respecting other people's work
 
 The app was inspired by one company's tool, but the repo contains no

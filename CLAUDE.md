@@ -353,6 +353,22 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   Nav "Components". 177 tests. Checked on a copy of her db + Firefox
   (`ff/design.py`).
 
+- **M4g-2 done:** `components::CustomDesign {name, drawn_at, drawing:
+  Box<Template>}` (`slots()`), `Component::Custom {design, slots: Vec<(slot,
+  part)>}`, `Pen::custom` (scale k, anchor, transpose + `turn` side for
+  vertical). Migration 0006 (components rebuilt: kind 'custom', design_id
+  FK, CHECK design_id ⇔ custom; `component_slots`). db: ComponentRow has
+  id/design_id; `custom_designs()` (Box::pin, only when a LOADED template's
+  component needs it), `list_custom_designs`, `templates_using_design`;
+  delete maps FK → InUse "component design". component_rows: KINDS has
+  "custom" (uses "slots", not in tray), `DESIGN_PREFIX` "design:",
+  `ComponentRow.design/slots`, `new_custom` (slot defaults), apply/add/
+  ungroup/apply_drawing take `designs: &[CustomDesign]`. Form:
+  `comp_design_i`, `comp_slots_i`, `comp_slot_i_j`, `comp_slotpart_i_j`.
+  Tray (String pairs) lists designs; delete design in use → 409 naming
+  templates (`Kept.delete`). `fixtures::triangle_design()`. 181 tests.
+  Lesson: rebuild before starting the test server (a stale binary crashed).
+
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking
 Claude to recolor the brand's product photos with colors from its chart.

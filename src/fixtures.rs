@@ -5,6 +5,7 @@
 //! the drag layer and the checks still need templates made of hand-drawn
 //! shapes to test against, so they live on here.
 
+use crate::components::{CustomDesign, StrapWidth};
 use crate::models::{Fill, Hex, Piece, Shape, Side, Template, Zone};
 
 /// A fixed color for the swivel (it isn't part of the hardware finish here).
@@ -235,4 +236,26 @@ fn collar_pieces() -> Vec<Piece> {
             fixed(HOLE),
         ),
     ]
+}
+
+/// A one-triangle design at 5/8" (160 × 80, anchor 80,40), slot "Main"
+/// (M4g): a triangle keeper pointing toward the tail.
+pub fn triangle_design() -> CustomDesign {
+    let mut drawing = crate::designs::new_design("Triangle keeper", StrapWidth::W5_8, "Biothane");
+    drawing.pieces = vec![Piece::new(
+        "Point",
+        Shape::Triangle {
+            x: 72,
+            y: 32,
+            w: 16,
+            h: 16,
+            points: Side::Right,
+        },
+        Fill::Zone("Main".into()),
+    )];
+    CustomDesign {
+        name: "Triangle keeper".into(),
+        drawn_at: StrapWidth::W5_8,
+        drawing: Box::new(drawing),
+    }
 }

@@ -1233,6 +1233,18 @@ fn components_form(rows: &[crate::component_rows::ComponentRow]) -> String {
         ] {
             form += &format!("&comp_{name}_{i}={}", encode(value));
         }
+        form += &format!(
+            "&comp_design_{i}={}&comp_slots_{i}={}",
+            encode(&r.design),
+            r.slots.len()
+        );
+        for (j, (slot, part)) in r.slots.iter().enumerate() {
+            form += &format!(
+                "&comp_slot_{i}_{j}={}&comp_slotpart_{i}_{j}={}",
+                encode(slot),
+                encode(part)
+            );
+        }
         if r.remove {
             form += &format!("&comp_remove_{i}=on");
         }
@@ -1529,4 +1541,60 @@ async fn designing_a_component() {
     let reply = post(&app, &format!("/components/{NEXT_ID}/delete"), "").await;
     assert_eq!(reply.location, Some("/components".into()));
     assert_eq!(db.design_width(id).await.unwrap(), None);
+}
+
+// --- Your own components on templates (M4g-2) ---
+
+#[tokio::test]
+async fn placing_your_own_component_on_a_template() {
+    use crate::component_rows::ComponentRow;
+    let (app, db) = setup().await;
+    const FI_CLASSIC: i64 = 5;
+    post(&app, "/components", "name=Tri+keeper&strap_width=5%2F8").await;
+    let design = format!("/components/{NEXT_ID}");
+
+    // The tray offers it, on built templates and on ones without a strap.
+    let page = get(&app, &format!("/templates/{FI_CLASSIC}")).await.html;
+    assert!(page.contains(r#"value="design:Tri keeper""#));
+    assert!(page.contains(">+ Tri keeper</button>"));
+    let hand = get(&app, &format!("/templates/{HAND_DRAWN}")).await.html;
+    assert!(hand.contains(r#"value="design:Tri keeper""#));
+
+    // Added: a row with a part select per slot, not saved yet.
+    let saved = db.get_template(TemplateId(FI_CLASSIC)).await.unwrap().item;
+    let rows = ComponentRow::of(saved.build.as_ref().unwrap());
+    let uri = format!("/templates/{FI_CLASSIC}/shapes");
+    let body = shapes_form(&[], &components_form(&rows)) + "&add_component=design%3ATri+keeper";
+    let reply = post(&app, &uri, &body).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.html.contains("Your component: Tri keeper"));
+    assert!(reply.html.contains(r#"name="comp_slotpart_7_0""#));
+    assert!(reply.html.contains(r#"data-component="7""#), "drawn");
+
+    // Saved with its slot filled.
+    let designs = db.list_custom_designs().await.unwrap();
+    let mut rows = rows;
+    let n = rows.len();
+    crate::component_rows::add_component(&saved, &mut rows, "design:Tri keeper", &designs);
+    rows[n].slots[0].1 = "Nameplate".into();
+    let body = shapes_form(&[], &components_form(&rows)) + "&action=save";
+    let reply = post(&app, &uri, &body).await;
+    assert!(reply.location.is_some(), "{}", reply.html);
+    let after = db.get_template(TemplateId(FI_CLASSIC)).await.unwrap().item;
+    assert!(after.problems(&demo::palettes()).is_empty());
+    assert!(
+        after
+            .drawn_pieces()
+            .iter()
+            .any(|p| p.label == "Tri keeper · Shape 1" && p.fill == Fill::Zone("Nameplate".into()))
+    );
+
+    // The design can't be deleted while the collar uses it.
+    let reply = post(&app, &format!("{design}/delete"), "").await;
+    assert_eq!(reply.status, StatusCode::CONFLICT);
+    assert!(
+        reply
+            .html
+            .contains("can&#39;t be deleted while these templates use it: Fi collar")
+    );
 }

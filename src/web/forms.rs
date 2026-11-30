@@ -95,6 +95,21 @@ impl FormData {
                     hardware: field("hardware"),
                     hex: field("hex"),
                     count: field("count"),
+                    design: field("design"),
+                    // A design's color slots: `comp_slot_{i}_{j}` (the slot's
+                    // name, hidden) and `comp_slotpart_{i}_{j}` (the part).
+                    slots: (0..self
+                        .text(&format!("comp_slots_{i}"))
+                        .parse()
+                        .unwrap_or(0usize)
+                        .min(MAX_ROWS))
+                        .map(|j| {
+                            (
+                                self.text(&format!("comp_slot_{i}_{j}")),
+                                self.text(&format!("comp_slotpart_{i}_{j}")),
+                            )
+                        })
+                        .collect(),
                     remove: self.checked(&format!("comp_remove_{i}")),
                 }
             })
