@@ -7,9 +7,9 @@
   {% if unsaved %}
   <div class="unsaved">
     <p><strong>Not saved yet.</strong> The drawing shows your changes to the
-      shapes; save them to keep them.</p>
+      components and shapes; save them to keep them.</p>
     {# `form=` makes this button send the shapes form from out here. #}
-    <button type="submit" form="shapes-form" name="action" value="save" class="small">Save shapes</button>
+    <button type="submit" form="shapes-form" name="action" value="save" class="small">Save drawing</button>
   </div>
   {% endif %}
   {% if !errors.is_empty() %}

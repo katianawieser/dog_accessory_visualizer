@@ -9,6 +9,7 @@
 //! says from where, and what changed); `material` is this project's own use
 //! of them.
 
+pub mod component_rows;
 pub mod components;
 pub mod db;
 pub mod demo;

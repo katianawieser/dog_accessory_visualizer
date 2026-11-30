@@ -1150,8 +1150,12 @@ async fn a_built_template_lists_its_components_and_changes_width() {
     let page = get(&app, &format!("/templates/{FI_CLASSIC}")).await.html;
     assert!(page.contains("Strap and components"));
     assert!(page.contains(r#"<option value="3/4" selected>3/4&#34; (19 mm)</option>"#));
-    assert!(page.contains("<td>Fi mount</td><td>Fi mount</td>"));
-    assert!(page.contains("Fi keeper A, Fi keeper B, Hardware"));
+    // Each component is a row of the drawing form.
+    assert!(page.contains(r#"<span class="kind-tag">Fi mount</span>"#));
+    assert!(page.contains(r#"name="comp_label_5" value="Fi mount" form="shapes-form""#));
+    assert!(page.contains(r#"name="comp_rows" value="7""#));
+    assert!(page.contains(r#"<option value="Fi keeper B" selected>"#));
+    assert!(page.contains("+ Nameplate"));
     // Built shapes say which component drew them, and have no row (-1).
     assert!(page.contains(r#"data-piece="0" data-component="0""#));
     assert!(page.contains(r#"data-rows="-1 -1"#));
@@ -1203,4 +1207,104 @@ async fn a_built_template_lists_its_components_and_changes_width() {
             .html
             .contains("Strap and components")
     );
+}
+
+// --- Components (M4f) ---
+
+/// The components section of a template's drawing form, as the page sends
+/// it (to append to `shapes_form`).
+fn components_form(rows: &[crate::component_rows::ComponentRow]) -> String {
+    let mut form = format!("&comp_rows={}", rows.len());
+    for (i, r) in rows.iter().enumerate() {
+        for (name, value) in [
+            ("kind", &r.kind),
+            ("label", &r.label),
+            ("at", &r.at),
+            ("length", &r.length),
+            ("end", &r.end),
+            ("split", &r.split),
+            ("part", &r.part),
+            ("part_b", &r.part_b),
+            ("hardware", &r.hardware),
+            ("hex", &r.hex),
+            ("count", &r.count),
+        ] {
+            form += &format!("&comp_{name}_{i}={}", encode(value));
+        }
+        if r.remove {
+            form += &format!("&comp_remove_{i}=on");
+        }
+    }
+    form
+}
+
+#[tokio::test]
+async fn components_are_added_from_the_tray_moved_and_saved() {
+    use crate::component_rows::ComponentRow;
+    let (app, db) = setup().await;
+    const FI_CLASSIC: i64 = 5;
+    let saved = db.get_template(TemplateId(FI_CLASSIC)).await.unwrap().item;
+    let mut rows = ComponentRow::of(saved.build.as_ref().unwrap());
+    let uri = format!("/templates/{FI_CLASSIC}/shapes");
+
+    // The tray: the page comes back with the new row, not saved yet.
+    let body = shapes_form(&[], &components_form(&rows)) + "&add_component=keeper";
+    let reply = post(&app, &uri, &body).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.html.contains("Not saved yet."));
+    assert!(reply.html.contains(r#"name="comp_label_7" value="Keeper""#));
+    assert!(reply.html.contains(r#"name="comp_rows" value="8""#));
+    assert_eq!(
+        db.get_template(TemplateId(FI_CLASSIC)).await.unwrap().item,
+        saved
+    );
+
+    // The live preview draws a moved component without saving it.
+    rows[4].at = "150".into(); // the nameplate
+    let preview = format!("/templates/{FI_CLASSIC}/shapes/preview");
+    let reply = post(&app, &preview, &shapes_form(&[], &components_form(&rows))).await;
+    assert!(reply.html.contains("Not saved yet."));
+    assert!(reply.html.contains("data-component=\"4\""));
+
+    // A mistake is shown back with the rows as typed.
+    rows[6].count = "0".into();
+    let body = shapes_form(&[], &components_form(&rows)) + "&action=save";
+    let reply = post(&app, &uri, &body).await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        reply
+            .html
+            .contains("Holes must be a whole number from 1 to 30.")
+    );
+    assert!(reply.html.contains(r#"name="comp_at_4" value="150""#));
+
+    // Save: moved, holes removed.
+    rows[6].count = "5".into();
+    rows[6].remove = true;
+    let body = shapes_form(&[], &components_form(&rows)) + "&action=save";
+    let reply = post(&app, &uri, &body).await;
+    assert_eq!(
+        reply.location,
+        Some(format!("/templates/{FI_CLASSIC}#shapes"))
+    );
+    let after = db.get_template(TemplateId(FI_CLASSIC)).await.unwrap().item;
+    let build = after.build.as_ref().unwrap();
+    assert_eq!(build.components.len(), 6);
+    assert_eq!(
+        (build.components[4].label.as_str(), build.components[4].at),
+        ("Nameplate", 150)
+    );
+    assert_eq!(build.width, saved.build.as_ref().unwrap().width);
+}
+
+#[tokio::test]
+async fn a_shapes_form_without_components_leaves_them_alone() {
+    let (app, db) = setup().await;
+    const FI_CLASSIC: i64 = 5;
+    let saved = db.get_template(TemplateId(FI_CLASSIC)).await.unwrap().item;
+    let uri = format!("/templates/{FI_CLASSIC}/shapes");
+    let reply = post(&app, &uri, &shapes_form(&[], "&action=save")).await;
+    assert!(reply.location.is_some());
+    let after = db.get_template(TemplateId(FI_CLASSIC)).await.unwrap().item;
+    assert_eq!(after.build, saved.build);
 }

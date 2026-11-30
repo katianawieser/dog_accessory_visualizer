@@ -24,12 +24,24 @@
 // 6. A bigger drawing, for small parts like rivets.
 // 7. Leaving the page with unsaved shapes asks first. "Unsaved" is the
 //    server's call: its panel shows the "Not saved yet" note.
+//
+// Component rows (M4f) are part of the same form but sit in their own
+// section of the page, joined to it by `form="shapes-form"`. Events from
+// them don't bubble through the <form> element, so the listeners below
+// listen on the document and keep only events from this form's boxes.
 "use strict";
 
 (() => {
   const form = document.querySelector("form.shapes-form");
   if (!form) return;
   form.classList.add("live"); // the Preview button isn't needed any more
+
+  // Listen for `type` on any box of the form, inside the <form> or not.
+  const ROWS = "li.piece, li.component";
+  const onForm = (type, handler) =>
+    document.addEventListener(type, (event) => {
+      if (event.target === form || event.target.form === form) handler(event);
+    });
 
   // --- Reading and writing the form --------------------------------------
 
@@ -86,7 +98,7 @@
     }
   }
 
-  form.addEventListener("input", () => {
+  onForm("input", () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
       record();
@@ -104,10 +116,10 @@
     }
   }
 
-  form.addEventListener("change", (event) => {
-    const row = event.target.closest("li.piece");
+  onForm("change", (event) => {
+    const row = event.target.closest(ROWS);
     if (row && event.target.matches("select")) markUnused(row);
-    if (row && event.target.matches("[name^=piece_remove_]")) {
+    if (row && event.target.matches("[name^=piece_remove_], [name^=comp_remove_]")) {
       row.classList.toggle("removing", event.target.checked);
     }
   });
@@ -173,7 +185,7 @@
     svg().append(overlay);
   }
 
-  form.addEventListener("focusin", (event) => {
+  onForm("focusin", (event) => {
     const row = event.target.closest("li.piece");
     if (row) select(Number(row.id.replace("piece-", "")));
   });
@@ -189,9 +201,11 @@
 
   // After "Add a shape", a duplicate or an arrow, the page comes back at
   // `#piece-N`: put the cursor in that row, which also selects its shape.
-  const landed = location.hash.match(/^#piece-(\d+)$/);
+  // After a tray button, at `#comp-N`: put the cursor in the new component.
+  const landed = location.hash.match(/^#(piece|comp)-(\d+)$/);
   if (landed) {
-    rowElement(Number(landed[1]))?.querySelector("input[type=text]")?.focus({ preventScroll: true });
+    document.getElementById(`${landed[1]}-${landed[2]}`)
+      ?.querySelector("input[type=text]")?.focus({ preventScroll: true });
   }
   showSelection();
 
@@ -328,7 +342,7 @@
   function snapshot() {
     return JSON.stringify(
       [...form.elements]
-        .filter((e) => e.name?.startsWith("piece_"))
+        .filter((e) => e.name?.startsWith("piece_") || e.name?.startsWith("comp_"))
         .map((e) => [e.name, e.type === "checkbox" ? e.checked : e.value]),
     );
   }
@@ -346,12 +360,12 @@
       if (!element) continue;
       if (element.type === "checkbox") {
         element.checked = value;
-        element.closest("li.piece")?.classList.toggle("removing", value);
+        element.closest(ROWS)?.classList.toggle("removing", value);
       } else {
         element.value = value;
       }
     }
-    form.querySelectorAll("li.piece").forEach(markUnused);
+    document.querySelectorAll(ROWS).forEach(markUnused);
     refresh();
   }
 

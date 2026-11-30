@@ -512,6 +512,49 @@ test against.
 - Migration checked on a backup of the real database (still at migration 2,
   so 0003 and 0004 ran together): all 34 pieces identical, every page loads.
 
+## Components in the editor: one drawing form and a tray (M4f-1)
+
+**Decided (2026-11-30):** component rows join the custom shapes in ONE
+form (the "drawing form"): one Save, one live preview, one "Not saved yet"
+note and one undo history for everything drawn. Two forms would have meant
+two unsaved states that could each throw the other's changes away, and
+the drag layer (M4f-2) can write a component's place the same way it
+writes a shape's X/Y. The component rows sit in their own section of the
+page and join the form with the HTML `form="shapes-form"` attribute (a form
+can't wrap the section because the width select is a form of its own).
+
+- **Each row shows only its kind's boxes** (a keeper: name, place, part;
+  holes: name, place, count). Which boxes a kind uses is one list
+  (`component_rows::KINDS`), read by the page and by `apply_components`,
+  checked by a test against every example.
+- **Positions stay "along the strap".** The only place box is "Along the
+  strap", so a component can't be put off the strap's line by typing.
+- **Only unsaveable things are refused** (not a number, no name, a part
+  that doesn't exist, removing the strap). A component past the end saves
+  as a draft and is listed as a problem, as with shapes.
+- **The tray** ("+ Keeper", "+ Nameplate"…) appends a ready row where that
+  kind belongs (buckle and clip at the start, handle and quick-release end
+  at the end, the rest halfway), colored like its neighbours: the strap's
+  part, and the hardware part the other metal uses (else a fixed grey).
+  Giving it its own color is a new part plus one select, kept explicit
+  rather than auto-creating parts from the drawing form. It's a server
+  round trip, like "Add a shape", and works without JavaScript.
+- **A form without a components section leaves them alone** (`None`, not
+  an empty list), so a hand-drawn template's form, or an older page, can't
+  wipe a build by accident.
+- **Width stays its own form**, saved at once (re-deriving every row after a
+  width change inside an unsaved form would need the strap's origin in the
+  form too). The "Leave page?" question covers unsaved drawing changes.
+- **Script:** component boxes are outside the `<form>` element, so their
+  events don't bubble through it; `editor.js` listens on the document and
+  keeps events whose `event.target.form` is the drawing form.
+- Not yet: reordering components (new ones go on top, which suits keepers
+  and plates), components on a blank template, dragging them (M4f-2).
+- Checked in headless Firefox: tray → focused new row, live redraw on
+  typing a place, Fixed box un-greys, Cmd+Z, Enter in a component box saves.
+  (Firefox puts the cursor at the start of a number box when WebDriver
+  types into it, so empty the box first in tests.)
+
 ## Respecting other people's work
 
 The app was inspired by one company's tool, but the repo contains no

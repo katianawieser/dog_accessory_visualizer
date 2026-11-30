@@ -4,6 +4,7 @@
 //! hand us those pairs as a plain list, and [`FormData`] reads from it (the
 //! same helper as Munchiko Calendar's).
 
+use crate::component_rows::ComponentRow;
 pub use crate::editing::MAX_SIZE;
 use crate::editing::{PartRow, PieceRow};
 use crate::models::{Availability, Hex, Swatch};
@@ -70,6 +71,35 @@ impl FormData {
                 }
             })
             .collect()
+    }
+    /// The components section of the drawing form (M4f): `comp_{field}_{i}`
+    /// and `comp_rows`. None when the form has no components section (a
+    /// template that isn't built), which leaves the components alone.
+    pub fn component_rows(&self) -> Option<Vec<ComponentRow>> {
+        if !self.0.iter().any(|(key, _)| key == "comp_rows") {
+            return None;
+        }
+        let count: usize = self.text("comp_rows").parse().unwrap_or(0);
+        let rows = (0..count.min(MAX_ROWS))
+            .map(|i| {
+                let field = |name: &str| self.text(&format!("comp_{name}_{i}"));
+                ComponentRow {
+                    kind: field("kind"),
+                    label: field("label"),
+                    at: field("at"),
+                    length: field("length"),
+                    end: field("end"),
+                    split: field("split"),
+                    part: field("part"),
+                    part_b: field("part_b"),
+                    hardware: field("hardware"),
+                    hex: field("hex"),
+                    count: field("count"),
+                    remove: self.checked(&format!("comp_remove_{i}")),
+                }
+            })
+            .collect();
+        Some(rows)
     }
 }
 
@@ -256,6 +286,31 @@ mod tests {
             form(&[("part_count", "99999999")]).part_rows().len(),
             MAX_ROWS
         );
+    }
+
+    #[test]
+    fn component_rows_are_read_by_number_or_not_at_all() {
+        assert_eq!(form(&[("piece_count", "0")]).component_rows(), None);
+        let rows = form(&[
+            ("comp_rows", "2"),
+            ("comp_kind_0", "keeper"),
+            ("comp_label_0", " Keeper "),
+            ("comp_at_0", "40"),
+            ("comp_part_0", "Strap"),
+            ("comp_remove_1", "on"),
+        ])
+        .component_rows()
+        .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            (
+                rows[0].kind.as_str(),
+                rows[0].label.as_str(),
+                rows[0].at.as_str()
+            ),
+            ("keeper", "Keeper", "40")
+        );
+        assert!(!rows[0].remove && rows[1].remove);
     }
 
     #[test]

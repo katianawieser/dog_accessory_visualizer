@@ -282,6 +282,24 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   2 until she restarts; 0003+0004 checked on a backup. Her old templates
   (made before) stay hand-drawn. 153 tests.
 
+- **M4f split (2026-11-30):** M4f-1 tray + editable component rows; M4f-2
+  drag along the strap (move as one, snap), Ungroup.
+- **M4f-1 done:** `src/component_rows.rs` (pure): `KINDS` (key/label/uses/
+  in_tray; quick release as `quick_release_start/_end`), `STRAP_ENDS`,
+  `MAX_HOLES` 30, `ComponentRow` (all strings: kind label at length end split
+  part part_b hardware hex count remove; `of(build)`, `uses(field)`),
+  `add_component` (tray; placed by kind, strap's part, hardware part or
+  fixed `#a8a9ad`, unique "Keeper 2"), `apply_components`, `apply_drawing`
+  (components then pieces, all problems). ONE drawing form: component inputs
+  carry `form="shapes-form"`; `comp_{field}_{i}`, `comp_rows`,
+  `add_component=kind`; `FormData::component_rows()` is None without
+  `comp_rows` (components untouched). Buttons say "Save drawing". Width
+  select stays its own form. editor.js `onForm` listens on document
+  (`event.target.form === form`), undo covers `comp_*`, lands on `#comp-N`.
+  Read-only components table gone. 167 tests. Checked in headless Firefox
+  (new `ff/marionette.py` + `ff/m4f.py` in the scratchpad; Firefox types at
+  the START of a number box, so clear it first).
+
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking
 Claude to recolor the brand's product photos with colors from its chart.

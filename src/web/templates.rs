@@ -4,7 +4,11 @@
 //!
 //! - `/templates`: every template drawn with example colors; drafts marked.
 //! - `/templates/new`: start blank, from a starter shape, or as a copy.
-//! - `/templates/{id}`: preview, problems, settings, parts, shapes, delete.
+//! - `/templates/{id}`: preview, problems, settings, components (built
+//!   templates: width, one row per component, the tray), parts, shapes, delete.
+//!
+//! Components and custom shapes are ONE form (the "drawing form", M4f): one
+//! Save, one live preview, one "not saved yet". See `component_rows`.
 //!
 //! The shapes form is one table for every shape, saved whole. Its Preview
 //! and ↑/↓ buttons send the same form but don't save: the page comes back
@@ -31,11 +35,12 @@ use axum::response::{IntoResponse, Redirect, Response};
 use super::forms::{FormData, OptionView, size};
 use super::palettes::ChipView;
 use super::{AppError, AppState, render};
+use crate::component_rows::{ComponentRow, KINDS, STRAP_ENDS, add_component, apply_drawing};
 use crate::components::{self, Build, StrapWidth};
 use crate::db::DbError;
 use crate::editing::{
-    FIXED, FIXED_USES, PartRow, PieceRow, SHAPES, SIDES, add_row, apply_parts, apply_pieces,
-    duplicate_row, move_row, part_fill, pieces_using, row_of_each_piece,
+    FIXED, FIXED_USES, PartRow, PieceRow, SHAPES, SIDES, add_row, apply_parts, duplicate_row,
+    move_row, part_fill, pieces_using, row_of_each_piece,
 };
 use crate::models::{Design, Palette, Template as Product, TemplateId, same_name};
 use crate::render;
@@ -402,8 +407,8 @@ struct RowOption {
 
 /// The choices of a shape row's "Color" select. A part that no longer
 /// exists stays listed (marked) rather than silently becoming another.
-fn fill_options(template: &Product, row: &PieceRow) -> Vec<RowOption> {
-    let chosen = row.fill.strip_prefix("part:");
+fn fill_options(template: &Product, fill: &str) -> Vec<RowOption> {
+    let chosen = fill.strip_prefix("part:");
     let mut options: Vec<RowOption> = template
         .zones
         .iter()
@@ -416,7 +421,7 @@ fn fill_options(template: &Product, row: &PieceRow) -> Vec<RowOption> {
         .collect();
     if let Some(missing) = chosen.filter(|c| template.zone(c).is_none()) {
         options.push(RowOption {
-            value: row.fill.clone(),
+            value: fill.to_string(),
             label: format!("Part: {missing} (missing)"),
             selected: true,
             uses: "",
@@ -425,7 +430,7 @@ fn fill_options(template: &Product, row: &PieceRow) -> Vec<RowOption> {
     options.push(RowOption {
         value: FIXED.into(),
         label: "Fixed color".into(),
-        selected: row.fill == FIXED,
+        selected: fill == FIXED,
         uses: FIXED_USES,
     });
     options
@@ -462,7 +467,7 @@ fn piece_views(template: &Product, rows: Vec<PieceRow>) -> Vec<PieceView> {
             number: index + 1,
             shapes: shape_options(&row.shape),
             sides: key_options(&SIDES, &row.side),
-            fills: fill_options(template, &row),
+            fills: fill_options(template, &row.fill),
             can_up: index > 0,
             can_down: index < last,
             row,
@@ -534,22 +539,58 @@ struct EditPage {
     pieces_errors: Vec<String>,
 }
 
-/// The "Strap and components" section of a built template.
+/// The "Strap and components" section of a built template: the width
+/// select (its own form), one row per component (part of the drawing
+/// form), and the tray.
 struct BuildView {
     widths: Vec<OptionView>,
     components: Vec<ComponentView>,
+    /// (kind key, label) of each kind the tray offers.
+    tray: Vec<(&'static str, &'static str)>,
 }
 
+/// One component row, with its choices.
 struct ComponentView {
-    label: String,
+    index: usize,
+    row: ComponentRow,
     kind: &'static str,
-    at: u32,
-    /// "Strap A, Strap B"; empty for fixed colors only (holes).
-    parts: String,
+    /// What the part boxes are called for this kind.
+    part_label: &'static str,
+    part_b_label: &'static str,
+    parts: Vec<OptionView>,
+    parts_b: Vec<OptionView>,
+    hardware: Vec<RowOption>,
+    ends: Vec<OptionView>,
+    /// The strap stays: every other component sits on it.
+    removable: bool,
+}
+
+/// A part select's choices: the template's parts, chosen ignoring case. A
+/// part that no longer exists stays listed (marked) rather than silently
+/// becoming another; nothing chosen yet shows "Choose…".
+fn part_options(template: &Product, chosen: &str) -> Vec<OptionView> {
+    let mut options = OptionView::list(template.zones.iter().map(|z| z.name.as_str()), chosen);
+    if chosen.trim().is_empty() {
+        options.insert(
+            0,
+            OptionView {
+                value: String::new(),
+                label: "Choose…".into(),
+                selected: true,
+            },
+        );
+    } else if template.zone(chosen).is_none() {
+        options.push(OptionView {
+            value: chosen.to_string(),
+            label: format!("{chosen} (missing)"),
+            selected: true,
+        });
+    }
+    options
 }
 
 impl BuildView {
-    fn of(build: &Build) -> BuildView {
+    fn of(build: &Build, template: &Product, rows: Vec<ComponentRow>) -> BuildView {
         BuildView {
             widths: StrapWidth::ALL
                 .iter()
@@ -559,21 +600,33 @@ impl BuildView {
                     selected: *w == build.width,
                 })
                 .collect(),
-            components: build
-                .components
-                .iter()
-                .map(|p| ComponentView {
-                    label: p.label.clone(),
-                    kind: p.component.kind_label(),
-                    at: p.at,
-                    parts: p
-                        .component
-                        .parts()
-                        .iter()
-                        .map(|(name, _)| *name)
-                        .collect::<Vec<_>>()
-                        .join(", "),
+            components: rows
+                .into_iter()
+                .enumerate()
+                .map(|(index, row)| {
+                    let (part_label, part_b_label) = match row.kind.as_str() {
+                        "fi_mount" => ("Keeper A", "Keeper B"),
+                        "strap" => ("Part", "Part after the split"),
+                        _ => ("Part", ""),
+                    };
+                    ComponentView {
+                        index,
+                        kind: row.kind().map_or("Unknown", |k| k.label),
+                        part_label,
+                        part_b_label,
+                        parts: part_options(template, &row.part),
+                        parts_b: part_options(template, &row.part_b),
+                        hardware: fill_options(template, &row.hardware),
+                        ends: key_options(&STRAP_ENDS, &row.end),
+                        removable: row.kind != "strap",
+                        row,
+                    }
                 })
+                .collect(),
+            tray: KINDS
+                .iter()
+                .filter(|k| k.in_tray)
+                .map(|k| (k.key, k.label))
                 .collect(),
         }
     }
@@ -591,6 +644,8 @@ struct Kept {
 /// when the rows are usable) the unsaved template to draw.
 struct KeptPieces {
     rows: Vec<PieceRow>,
+    /// The components section as sent (None: the form had none).
+    components: Option<Vec<ComponentRow>>,
     errors: Vec<String>,
     unsaved: Option<Product>,
 }
@@ -645,10 +700,14 @@ async fn edit_page(
         })
         .collect();
 
-    let (piece_rows, pieces_errors, unsaved) = match kept.pieces {
-        Some(k) => (k.rows, k.errors, k.unsaved),
-        None => (PieceRow::of(template), vec![], None),
+    let (piece_rows, component_rows, pieces_errors, unsaved) = match kept.pieces {
+        Some(k) => (k.rows, k.components, k.errors, k.unsaved),
+        None => (PieceRow::of(template), None, vec![], None),
     };
+    let build = template.build.as_ref().map(|b| {
+        let rows = component_rows.unwrap_or_else(|| ComponentRow::of(b));
+        BuildView::of(b, template, rows)
+    });
     // What's drawn: the unsaved shapes if previewing, else the saved template.
     let live = match &unsaved {
         Some(changed) => LivePanel {
@@ -679,7 +738,7 @@ async fn edit_page(
             name: template.name.clone(),
             draft: !template.problems(&palettes).is_empty(),
             live,
-            build: template.build.as_ref().map(BuildView::of),
+            build,
             settings,
             settings_errors,
             part_count: parts.len(),
@@ -765,7 +824,9 @@ pub async fn parts(
     edit_page(&state, id, StatusCode::UNPROCESSABLE_ENTITY, kept).await
 }
 
-/// `POST /templates/{id}/shapes`: the whole shapes table. Only the Save
+/// `POST /templates/{id}/shapes`: the whole drawing form, i.e. the
+/// components (M4f; rows joined from their own section with `form=`, and a
+/// tray button sends `add_component=keeper`) and the shapes table. Only the Save
 /// buttons (`action=save`, also what Enter presses) save. Preview
 /// (`action=preview`), "Add a shape" (`action=add`), a row's duplicate
 /// button (`duplicate=3`) and the arrows (`move=up:3`) show the page drawn
@@ -779,6 +840,11 @@ pub async fn shapes(
     let template = state.db.get_template(id).await?.item;
     let form = FormData::new(pairs);
     let mut rows = form.piece_rows();
+    let mut components = form.component_rows();
+    if let Some(components) = &mut components {
+        // The tray: `add_component=keeper`.
+        add_component(&template, components, &form.text("add_component"));
+    }
     move_row(&mut rows, &form.text("move"));
     if let Ok(index) = form.text("duplicate").parse::<usize>() {
         duplicate_row(&mut rows, index);
@@ -789,7 +855,7 @@ pub async fn shapes(
     }
     let save = action == "save";
 
-    let (errors, unsaved) = match apply_pieces(&template, &rows) {
+    let (errors, unsaved) = match apply_drawing(&template, components.as_deref(), &rows) {
         Ok(changed) if save => match state.db.update_template(id, &changed).await {
             Ok(()) => {
                 return Ok(Redirect::to(&format!("/templates/{}#shapes", id.0)).into_response());
@@ -807,6 +873,7 @@ pub async fn shapes(
     let kept = Kept {
         pieces: Some(KeptPieces {
             rows,
+            components,
             errors,
             unsaved,
         }),
@@ -827,8 +894,10 @@ pub async fn shapes_preview(
 ) -> Result<Response, AppError> {
     let template = state.db.get_template(TemplateId(id)).await?.item;
     let palettes = all_palettes(&state).await?;
-    let rows = FormData::new(pairs).piece_rows();
-    let panel = match apply_pieces(&template, &rows) {
+    let form = FormData::new(pairs);
+    let rows = form.piece_rows();
+    let components = form.component_rows();
+    let panel = match apply_drawing(&template, components.as_deref(), &rows) {
         Ok(changed) => LivePanel {
             unsaved: changed != template,
             errors: vec![],

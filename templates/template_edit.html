@@ -48,17 +48,77 @@
       </form>
       <p><small>Every component is drawn to fit the strap width: change it
         and the buckle, keepers, rivets and Fi mount all follow. Each one sits
-        at a distance along the strap (from its start).</small></p>
-      <table class="components">
-        <thead><tr><th>Component</th><th>Kind</th><th>Along the strap</th><th>Parts it colors</th></tr></thead>
-        <tbody>
-          {% for c in build.components %}
-          <tr><td>{{ c.label }}</td><td>{{ c.kind }}</td><td>{{ c.at }}</td><td><small>{% if c.parts.is_empty() %}<em>fixed colors</em>{% else %}{{ c.parts }}{% endif %}</small></td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
-      <p><small>Moving and adding components comes with the component tray (M4f).
-        For anything else, add custom shapes below.</small></p>
+        at a distance along the strap (from its start), so it can only slide
+        along it. Components are saved with the shapes (“Save drawing”).</small></p>
+      {# These boxes belong to the drawing form further down (form=…): one
+         Save, one live preview and one undo for components and shapes. The
+         off-screen button comes first so Enter in a box here saves, rather
+         than pressing a tray button. #}
+      <button type="submit" form="shapes-form" name="action" value="save" class="default-submit" tabindex="-1" aria-hidden="true">Save drawing</button>
+      <input type="hidden" name="comp_rows" value="{{ build.components.len() }}" form="shapes-form">
+      <ol class="component-rows">
+        {% for c in build.components %}
+        {% let i = c.index %}
+        <li class="component{% if c.row.remove %} removing{% endif %}" id="comp-{{ i }}" data-component-row="{{ i }}">
+          <input type="hidden" name="comp_kind_{{ i }}" value="{{ c.row.kind }}" form="shapes-form">
+          <div class="piece-line">
+            <span class="kind-tag">{{ c.kind }}</span>
+            <label class="f wide">Name
+              <input type="text" name="comp_label_{{ i }}" value="{{ c.row.label }}" form="shapes-form"></label>
+            <label class="f num">Along the strap
+              <input type="number" name="comp_at_{{ i }}" value="{{ c.row.at }}" min="0" max="5000" inputmode="numeric" form="shapes-form"></label>
+            {% if c.row.uses("length") %}
+            <label class="f num">Length
+              <input type="number" name="comp_length_{{ i }}" value="{{ c.row.length }}" min="1" max="5000" inputmode="numeric" form="shapes-form"></label>
+            {% endif %}
+            {% if c.row.uses("end") %}
+            <label class="f">End
+              <select name="comp_end_{{ i }}" form="shapes-form">{% for o in c.ends %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></label>
+            {% endif %}
+            {% if c.row.uses("count") %}
+            <label class="f num">Holes
+              <input type="number" name="comp_count_{{ i }}" value="{{ c.row.count }}" min="1" max="30" inputmode="numeric" form="shapes-form"></label>
+            {% endif %}
+          </div>
+          {% if c.row.uses("part") || c.row.uses("hardware") || c.row.uses("split") %}
+          <div class="piece-line">
+            {% if c.row.uses("part") %}
+            <label class="f wide">{{ c.part_label }}
+              <select name="comp_part_{{ i }}" form="shapes-form">{% for o in c.parts %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></label>
+            {% endif %}
+            {% if c.row.uses("split") %}
+            <label class="f num" title="Where the strap is cut in two (a Fi collar's Strap A and Strap B). Empty: one piece.">Split at
+              <input type="number" name="comp_split_{{ i }}" value="{{ c.row.split }}" min="0" max="5000" inputmode="numeric" placeholder="–" form="shapes-form"></label>
+            {% endif %}
+            {% if c.row.uses("part_b") %}
+            <label class="f wide">{{ c.part_b_label }}
+              <select name="comp_part_b_{{ i }}" form="shapes-form">{% for o in c.parts_b %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></label>
+            {% endif %}
+            {% if c.row.uses("hardware") %}
+            <label class="f wide">Hardware
+              <select name="comp_hardware_{{ i }}" form="shapes-form">{% for o in c.hardware %}<option value="{{ o.value }}" data-uses="{{ o.uses }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></label>
+            <label class="f hex{% if !c.row.uses("hex") %} unused{% endif %}" data-field="hex">Fixed
+              <input type="color" name="comp_hex_{{ i }}" value="{{ c.row.hex }}" form="shapes-form"></label>
+            {% endif %}
+          </div>
+          {% endif %}
+          {% if c.removable %}
+          <div class="piece-actions">
+            <label class="remove"><input type="checkbox" name="comp_remove_{{ i }}"{% if c.row.remove %} checked{% endif %} form="shapes-form"> Remove</label>
+          </div>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ol>
+      <div class="tray" role="group" aria-label="Add a component">
+        <small>Add to the strap:</small>
+        {% for (key, label) in build.tray %}
+        <button type="submit" form="shapes-form" name="add_component" value="{{ key }}" formaction="/templates/{{ id }}/shapes#comp-{{ build.components.len() }}" class="small secondary outline">+ {{ label }}</button>
+        {% endfor %}
+      </div>
+      <p><small>A new component takes the strap's part (metal: the hardware
+        part). To give it its own color, add a part under “Parts”, then choose
+        it here. For anything else, add custom shapes below.</small></p>
     </article>
     {% endif %}
 
@@ -106,14 +166,14 @@
         thick (a D-ring, a buckle frame); leave it empty for a filled shape.
         Boxes a shape doesn't use are greyed out.
         The drawing follows your changes as you type; click a shape in it to
-        find its row. Nothing is saved until you press “Save shapes”.</small></p>
+        find its row. Nothing is saved until you press “Save drawing”, which also saves the components.</small></p>
       {% let errors = pieces_errors %}
       {% include "form_errors.html" %}
       <form method="post" action="/templates/{{ id }}/shapes#shapes" id="shapes-form" class="shapes-form" data-preview="/templates/{{ id }}/shapes/preview">
         {# Enter in a box presses the first button of a form. This one comes
            first, so Enter saves (not "move the first shape up"). It's off
            screen rather than hidden: a hidden button isn't pressed. #}
-        <button type="submit" name="action" value="save" class="default-submit" tabindex="-1" aria-hidden="true">Save shapes</button>
+        <button type="submit" name="action" value="save" class="default-submit" tabindex="-1" aria-hidden="true">Save drawing</button>
         <input type="hidden" name="piece_count" value="{{ piece_count }}">
         <ol class="pieces">
           {% for p in pieces %}
@@ -153,7 +213,7 @@
         {% if pieces.is_empty() %}<p><em>No shapes yet. Add one to start drawing.</em></p>{% endif %}
         <div class="actions">
           <button type="submit" name="action" value="add" formaction="/templates/{{ id }}/shapes#piece-{{ piece_count }}" class="secondary outline">+ Add a shape</button>
-          <button type="submit" name="action" value="save">Save shapes</button>
+          <button type="submit" name="action" value="save">Save drawing</button>
           <button type="submit" name="action" value="preview" formaction="/templates/{{ id }}/shapes#preview" class="secondary preview-button">Preview</button>
         </div>
       </form>
