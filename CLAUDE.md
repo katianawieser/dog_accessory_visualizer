@@ -409,6 +409,16 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   `&#38;`. 190 tests. Firefox (`ff/try.py`). Copying her db: take
   `-wal`/`-shm` too.
 
+- **M5b done:** `static/try.js` (served `/static/try.js`, include_str):
+  intercepts same-product links in `.try`, fetches, swaps `[data-swap]`
+  (`#try-svg`, `#try-parts`, `#try-colors`), updates `#try-hint` /
+  `#try-message` in place, `pushState` unless refused, popstate re-fetch,
+  refocus `[data-focus]` (`color:Palette:Name`, `part:Name`), falls back to
+  `location.href`. Phone (<900px): `.try-drawing {display: contents}` +
+  sticky opaque `.drawing`. 191 tests. Firefox `ff/try2.py`, `ff/phone.py`
+  (iframe hosted on the app's origin). zsh: an unmatched glob aborts the
+  command (use explicit files).
+
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking
 Claude to recolor the brand's product photos with colors from its chart.

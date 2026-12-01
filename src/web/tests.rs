@@ -1710,3 +1710,20 @@ async fn tap_a_color_then_a_part_on_the_customer_page() {
             .contains("Hardware doesn&#39;t come in Juniper. It comes in: Silver")
     );
 }
+
+#[tokio::test]
+async fn the_customer_page_marks_what_its_script_swaps() {
+    let (app, _db) = setup().await;
+    let page = get(&app, &format!("/try/{LEASH_TWO_TONE}")).await.html;
+    assert!(page.contains(r#"<script src="/static/try.js" defer></script>"#));
+    for id in ["try-svg", "try-parts", "try-colors"] {
+        assert!(page.contains(&format!(r#"id="{id}""#)), "{id}");
+    }
+    assert!(page.contains(r#"id="try-hint" aria-live="polite""#));
+    assert!(page.contains(r#"<div id="try-message" role="alert"></div>"#));
+    assert!(page.contains(r#"data-focus="color:Biothane:Juniper""#));
+    assert!(page.contains(r#"data-focus="part:Strap""#));
+    let script = get(&app, "/static/try.js").await;
+    assert_eq!(script.status, StatusCode::OK);
+    assert!(script.html.contains("history.pushState"));
+}

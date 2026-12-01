@@ -244,3 +244,18 @@ svg .reference line { stroke: var(--pico-primary); stroke-width: 1px; stroke-das
 .swatch-button:hover { border-color: var(--pico-muted-border-color); }
 .swatch-button.picked { border-color: var(--pico-primary); background: var(--pico-primary-focus); }
 .swatch-button.unavailable { opacity: 0.5; }
+.try.busy .drawing, .try.busy .try-colors { opacity: 0.7; transition: opacity 0.15s 0.1s; }
+/* On a phone the colors come under the drawing: keep the drawing in view
+   while scrolling through them (M5b). */
+@media (max-width: 899px) {
+  /* A sticky box only sticks inside its parent: let the drawing's section
+     dissolve into the page grid, so the drawing stays up through the
+     colors too. Solid background: the list scrolls underneath it. */
+  .try-drawing { display: contents; }
+  .try .drawing {
+    position: sticky; top: 0; z-index: 1;
+    background: linear-gradient(var(--viz-muted-bg), var(--viz-muted-bg)), var(--pico-background-color);
+    box-shadow: 0 2px 6px rgb(0 0 0 / 0.12);
+  }
+  .try .drawing svg { max-height: 35vh; }
+}

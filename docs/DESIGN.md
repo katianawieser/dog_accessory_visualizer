@@ -742,6 +742,28 @@ reload; M5c the same tap-to-color on the editor's drawing (her choice).
   Gotcha: her database's recent changes were still in `visualizer.db-wal`;
   a copy must take the `-wal` and `-shm` files too.
 
+### M5b: taps without reloading
+
+- **`static/try.js` (~60 lines, no rules):** a tap on a link to the same
+  product fetches that very address (after a part tap the server's
+  redirect is followed) and swaps the parts marked `data-swap` (drawing,
+  part list, colors). The address follows with `history.pushState`, so Back
+  still undoes a tap and the link still shares; Back/Forward re-fetch. A
+  refusal keeps the address. If anything fails, it falls back to loading
+  the page normally. No new endpoint: the server's page *is* the answer.
+- **Accessibility kept:** the hint and the message keep their elements and
+  only change words (live regions are announced only if the element stays);
+  focus returns to the tapped color or part name (`data-focus`).
+- **Phone:** colors come under the drawing, so the drawing sticks to the top
+  while they scroll underneath. A sticky box only sticks inside its parent,
+  so on narrow screens the drawing's section is `display: contents` (its
+  children join the page grid), and the box gets a solid background (it
+  was see-through and slid over the part list: caught in the 375 px check).
+- Checked in Firefox on a copy of her data: no page loads after taps
+  (`performance` navigation count stays 1), address, focus, refusal, Back;
+  375 px frame (hosted on the app's own origin: an `about:blank` page shows
+  nothing in the frame).
+
 ## Respecting other people's work
 
 The app was inspired by one company's tool, but the repo contains no

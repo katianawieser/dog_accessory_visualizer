@@ -1,20 +1,24 @@
 {% extends "customer_base.html" %}
 {% block title %}{{ name }}{% endblock %}
+{% block scripts %}<script src="/static/try.js" defer></script>{% endblock %}
 {% block content %}
 <nav aria-label="breadcrumb"><ul><li><a href="/try">Products</a></li><li>{{ name }}</li></ul></nav>
 <h1>{{ name }}</h1>
 
 <div class="try">
   <section class="try-drawing" id="drawing">
-    <p class="try-hint" aria-live="polite">
+    {# With the script (M5b), the parts marked data-swap are replaced after
+       each tap; the hint and message keep their element and change words,
+       so screen readers announce them. #}
+    <p class="try-hint" id="try-hint" aria-live="polite">
       {% if let Some(color) = picked %}<strong>Now tap a part</strong> to make it {{ color }}.
       {% else %}<strong>Tap a color</strong>, then tap a part of the {{ name }}.{% endif %}
     </p>
-    {% if let Some(message) = message %}<p class="try-message" role="alert">{{ message }}</p>{% endif %}
-    <div class="drawing">{{ svg|safe }}</div>
-    <ul class="zones try-parts">
+    <div id="try-message" role="alert">{% if let Some(message) = message %}<p class="try-message">{{ message }}</p>{% endif %}</div>
+    <div class="drawing" id="try-svg" data-swap>{{ svg|safe }}</div>
+    <ul class="zones try-parts" id="try-parts" data-swap>
       {% for part in parts %}
-      <li><a href="{{ part.href }}" class="zone-name">{{ part.name }}</a>
+      <li><a href="{{ part.href }}" class="zone-name" data-focus="part:{{ part.name }}">{{ part.name }}</a>
         {% if let Some(chip) = part.chip %}{% include "chip.html" %}{% else %}<em>no color</em>{% endif %}
         {% if !part.chosen %}<small class="example">example</small>{% endif %}</li>
       {% endfor %}
@@ -24,13 +28,13 @@
       or share it. <a href="{{ start_over }}">Start over</a></small></p>
   </section>
 
-  <section class="try-colors">
+  <section class="try-colors" id="try-colors" data-swap>
     {% for palette in palettes %}
     <h2>{{ palette.name }}</h2>
     <ul class="swatches">
       {% for color in palette.colors %}
       {% let chip = color.chip %}
-      <li>{% if let Some(href) = color.href %}<a href="{{ href }}" class="swatch-button{% if color.picked %} picked{% endif %}"{% if color.picked %} aria-current="true"{% endif %}>{% include "chip.html" %}</a>{% else %}<span class="swatch-button unavailable">{% include "chip.html" %}</span>{% endif %}</li>
+      <li>{% if let Some(href) = color.href %}<a href="{{ href }}" class="swatch-button{% if color.picked %} picked{% endif %}"{% if color.picked %} aria-current="true"{% endif %} data-focus="color:{{ palette.name }}:{{ color.chip.name }}">{% include "chip.html" %}</a>{% else %}<span class="swatch-button unavailable">{% include "chip.html" %}</span>{% endif %}</li>
       {% endfor %}
     </ul>
     {% endfor %}

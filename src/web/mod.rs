@@ -118,6 +118,7 @@ pub fn router(state: AppState) -> Router {
         .route("/static/pico.min.css", get(pico_css))
         .route("/static/style.css", get(style_css))
         .route("/static/editor.js", get(editor_js))
+        .route("/static/try.js", get(try_js))
         .fallback(not_found)
         .layer(middleware::from_fn(reject_cross_site))
         .with_state(state)
@@ -252,6 +253,15 @@ fn render(status: StatusCode, page: impl Template) -> Result<Response, AppError>
 const PICO_CSS: &str = include_str!("../../static/pico.min.css");
 const STYLE_CSS: &str = include_str!("../../static/style.css");
 const EDITOR_JS: &str = include_str!("../../static/editor.js");
+const TRY_JS: &str = include_str!("../../static/try.js");
+
+/// The customer view's small script (M5b).
+async fn try_js() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        TRY_JS,
+    )
+}
 
 async fn editor_js() -> impl IntoResponse {
     (
