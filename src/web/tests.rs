@@ -1727,3 +1727,71 @@ async fn the_customer_page_marks_what_its_script_swaps() {
     assert_eq!(script.status, StatusCode::OK);
     assert!(script.html.contains("history.pushState"));
 }
+
+// --- Trying colors in the editor (M5c) ---
+
+#[tokio::test]
+async fn trying_colors_on_the_editors_drawing() {
+    use crate::component_rows::ComponentRow;
+    let (app, db) = setup().await;
+    let page = get(&app, &format!("/templates/{LEASH_TWO_TONE}"))
+        .await
+        .html;
+    assert!(page.contains(r#"<div id="live-try" data-live class="try-colors-editor">"#));
+    assert!(page.contains(r#"data-try-palette="Biothane" data-try-color="Moss""#));
+    assert!(page.contains("Only for trying: not saved."));
+
+    let saved = db
+        .get_template(TemplateId(LEASH_TWO_TONE))
+        .await
+        .unwrap()
+        .item;
+    let form = shapes_form(
+        &[],
+        &components_form(&ComponentRow::of(saved.build.as_ref().unwrap())),
+    );
+    let uri = format!("/templates/{LEASH_TWO_TONE}/shapes/preview");
+
+    // Pick Moss: in hand, said so.
+    let reply = post(
+        &app,
+        &uri,
+        &format!("{form}&try_pick_palette=Biothane&try_pick=Moss"),
+    )
+    .await
+    .html;
+    assert!(reply.contains(r#"id="live-try" data-live data-picked"#));
+    assert!(reply.contains(r#"name="try:palette" value="Biothane""#));
+    assert!(reply.contains("make it Moss; Esc to stop."));
+
+    // Tap the strap: painted in the drawing, kept in the fields.
+    let held = format!("{form}&try%3Apalette=Biothane&try%3Apick=Moss");
+    let reply = post(&app, &uri, &format!("{held}&try_tap=Strap"))
+        .await
+        .html;
+    assert!(reply.contains(r#"name="try:part:Strap" value="Moss""#));
+    assert!(reply.contains("Strap: Moss</title>"));
+
+    // The hardware doesn't come in Moss: said why, as on the customer page.
+    let reply = post(&app, &uri, &format!("{held}&try_tap=Hardware"))
+        .await
+        .html;
+    assert!(reply.contains("Hardware doesn&#39;t come in Moss."));
+
+    // Esc puts the color down; nothing is ever saved.
+    let reply = post(
+        &app,
+        &uri,
+        &format!("{held}&try%3Apart%3AStrap=Moss&try_drop=on"),
+    )
+    .await
+    .html;
+    assert!(!reply.contains("data-picked") && reply.contains("Strap: Moss</title>"));
+    assert_eq!(
+        db.get_template(TemplateId(LEASH_TWO_TONE))
+            .await
+            .unwrap()
+            .item,
+        saved
+    );
+}

@@ -259,3 +259,10 @@ svg .reference line { stroke: var(--pico-primary); stroke-width: 1px; stroke-das
   }
   .try .drawing svg { max-height: 35vh; }
 }
+
+/* Trying colors in the editor (M5c). */
+.try-colors-editor { margin-top: 0.75rem; }
+.try-colors-editor .swatches { gap: 0.2rem; }
+.try-colors-editor .swatch-button { padding: 0.15rem 0.35rem; font-size: 0.85rem; background: none; color: inherit; margin: 0; width: auto; }
+.try-colors-editor .swatch-button:disabled { opacity: 0.45; }
+.editor.painting #live-drawing [data-zone] { cursor: crosshair; }

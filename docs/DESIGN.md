@@ -764,6 +764,28 @@ reload; M5c the same tap-to-color on the editor's drawing (her choice).
   375 px frame (hosted on the app's own origin: an `about:blank` page shows
   nothing in the frame).
 
+### M5c: trying colors on the editor's drawing (Katiana's choice)
+
+- **Same rules, same words as the customer page:** the editor's preview
+  endpoint applies `Trial` (pick, tap, put down) and draws with
+  `Trial::design`, so a maker sees exactly what a customer would, including
+  "Hardware doesn't come in Juniper…".
+- **State in hidden `try:` fields** of the drawing form, inside the live
+  panel (`#live-try`): every preview sends them and gets them back updated.
+  The prefix keeps them apart from the form's own fields; saving ignores
+  them, and they aren't part of the template, so painting never marks the
+  template "not saved yet". A re-shown page (tray, Add…) keeps them; a save
+  or reload starts from the example colors again.
+- **Two modes in one drawing:** a click normally selects a shape or
+  component (to drag it). While a color is in hand (`data-picked`, set by
+  the server) a click on a part paints it instead, with a crosshair cursor;
+  Escape or clicking the color again puts it down. The script only sends
+  what was clicked (`try_pick`, `try_tap`, `try_drop`).
+- Works on component designs too (their color slots).
+- Checked in Firefox on a copy of her data: pick → click the strap →
+  painted, nothing selected or moved, not "unsaved"; refusal message; Esc;
+  normal selecting again; an edit keeps the tried colors.
+
 ## Respecting other people's work
 
 The app was inspired by one company's tool, but the repo contains no

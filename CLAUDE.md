@@ -419,6 +419,17 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   (iframe hosted on the app's origin). zsh: an unmatched glob aborts the
   command (use explicit files).
 
+- **M5c done (M5 complete):** `Trial::{FORM_PREFIX "try:", from_form,
+  to_form, put_down}`; templates.rs: `preview_in(template, palettes,
+  design)`, `Drawing::new(…, colors: &Trial)`, `LivePanel.colors: TryView`
+  (hidden fields, picked, message, palettes used), `try_colors(trial, form,
+  template, palettes)` in the preview endpoint (`try_pick_palette`+
+  `try_pick`, `try_drop`, `try_tap`), `KeptPieces.trial`; template_live
+  `#live-try[data-picked]` with `<button data-try-palette data-try-color>`.
+  editor.js §9: `refresh(extra)`, `painting()`, `showPainting()` (`.editor.
+  painting` crosshair, clears selection), pointerdown paints when painting,
+  Esc → `try_drop`. 193 tests. Firefox `ff/m5c.py`.
+
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking
 Claude to recolor the brand's product photos with colors from its chart.

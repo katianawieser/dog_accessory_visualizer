@@ -46,9 +46,10 @@ use crate::editing::{
     FIXED, FIXED_USES, PartRow, PieceRow, SHAPES, SIDES, add_row, apply_parts, duplicate_row,
     move_row, part_fill, pieces_using, row_of_each_piece,
 };
-use crate::models::{Design, Palette, Template as Product, TemplateId, same_name};
+use crate::models::{Availability, Design, Palette, Template as Product, TemplateId, same_name};
 use crate::render;
 use crate::starters::{BLANK_SIZE, Starter};
+use crate::trying::{Trial, palettes_used};
 
 // ---------------------------------------------------------------------------
 // Shared pieces
@@ -63,9 +64,13 @@ struct Preview {
 }
 
 fn preview(template: &Product, palettes: &[Palette]) -> Preview {
-    let design = Design::starter(template, palettes);
+    preview_in(template, palettes, &Design::starter(template, palettes))
+}
+
+/// A template drawn in the colors of `design`, and those colors.
+fn preview_in(template: &Product, palettes: &[Palette], design: &Design) -> Preview {
     Preview {
-        svg: render::svg(template, &design, palettes),
+        svg: render::svg(template, design, palettes),
         zones: design
             .summary(template, palettes)
             .into_iter()
@@ -493,6 +498,61 @@ struct LivePanel {
     errors: Vec<String>,
     /// None when the shapes can't be drawn.
     drawing: Option<Drawing>,
+    /// Trying colors on the drawing (M5c).
+    colors: TryView,
+}
+
+/// "Try colors" under the editor's drawing (M5c): the same tap-a-color,
+/// tap-a-part as the customer page, decided by the same `Trial`, carried
+/// in hidden `try:` fields of the drawing form (the panel is replaced on
+/// every preview, so the state comes back with it). Never saved.
+struct TryView {
+    /// The hidden fields holding the state.
+    fields: Vec<(String, String)>,
+    /// The color in hand, if any (the script then paints instead of
+    /// selecting when a part is clicked).
+    picked: Option<String>,
+    /// Why the last tap didn't paint.
+    message: Option<String>,
+    palettes: Vec<TryPalette>,
+}
+
+struct TryPalette {
+    name: String,
+    /// (chip, can be picked, is picked)
+    colors: Vec<(ChipView, bool, bool)>,
+}
+
+impl TryView {
+    fn new(
+        template: &Product,
+        palettes: &[Palette],
+        trial: &Trial,
+        message: Option<String>,
+    ) -> TryView {
+        TryView {
+            fields: trial.to_form(),
+            picked: trial.picked.as_ref().map(|(_, c)| c.clone()),
+            message,
+            palettes: palettes_used(template, palettes)
+                .into_iter()
+                .map(|p| TryPalette {
+                    name: p.name.clone(),
+                    colors: p
+                        .swatches
+                        .iter()
+                        .map(|s| {
+                            (
+                                ChipView::of(s),
+                                s.availability != Availability::OutOfStock,
+                                trial.is_picked(&p.name, &s.name),
+                            )
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
 }
 
 struct Drawing {
@@ -542,8 +602,9 @@ impl Drawing {
         rows: &[usize],
         components: Option<Vec<usize>>,
         design: Option<StrapWidth>,
+        colors: &Trial,
     ) -> Drawing {
-        let mut preview = preview(template, palettes);
+        let mut preview = preview_in(template, palettes, &colors.design(template, palettes));
         if let Some(width) = design {
             preview.svg =
                 designs::with_underlay(&preview.svg, &designs::reference_svg(template, width));
@@ -843,6 +904,8 @@ struct Kept {
 /// when the rows are usable) the unsaved template to draw.
 struct KeptPieces {
     rows: Vec<PieceRow>,
+    /// The colors being tried (M5c), kept across a re-shown page.
+    trial: Trial,
     /// The components section as sent (None: the form had none).
     components: Option<Vec<ComponentRow>>,
     errors: Vec<String>,
@@ -913,9 +976,9 @@ async fn edit_page(
         })
         .collect();
 
-    let (piece_rows, component_rows, pieces_errors, unsaved) = match kept.pieces {
-        Some(k) => (k.rows, k.components, k.errors, k.unsaved),
-        None => (PieceRow::of(template), None, vec![], None),
+    let (piece_rows, component_rows, pieces_errors, unsaved, trial) = match kept.pieces {
+        Some(k) => (k.rows, k.components, k.errors, k.unsaved, k.trial),
+        None => (PieceRow::of(template), None, vec![], None, Trial::default()),
     };
     let drawn_components = component_rows.as_deref().map(row_of_each_component);
     let designs = state.db.list_custom_designs().await?;
@@ -934,7 +997,9 @@ async fn edit_page(
                 &row_of_each_piece(&piece_rows),
                 drawn_components,
                 design,
+                &trial,
             )),
+            colors: TryView::new(changed, &palettes, &trial, None),
         },
         None => LivePanel {
             unsaved: false,
@@ -945,7 +1010,9 @@ async fn edit_page(
                 &(0..template.pieces.len()).collect::<Vec<_>>(),
                 None,
                 design,
+                &trial,
             )),
+            colors: TryView::new(template, &palettes, &trial, None),
         },
     };
     let pieces = piece_views(template, piece_rows);
@@ -1083,6 +1150,7 @@ pub async fn shapes(
     let id = TemplateId(id);
     let template = state.db.get_template(id).await?.item;
     let (base, design) = place_of(&state, id).await?;
+    let trial = Trial::from_form(&pairs);
     let form = FormData::new(pairs);
     let mut rows = form.piece_rows();
     let action = form.text("action");
@@ -1140,6 +1208,7 @@ pub async fn shapes(
     let kept = Kept {
         pieces: Some(KeptPieces {
             rows,
+            trial,
             components,
             errors,
             unsaved,
@@ -1223,11 +1292,16 @@ pub async fn shapes_preview(
     let template = state.db.get_template(TemplateId(id)).await?.item;
     let (_, design) = place_of(&state, TemplateId(id)).await?;
     let palettes = all_palettes(&state).await?;
+    let trial = Trial::from_form(&pairs);
     let form = FormData::new(pairs);
     let rows = form.piece_rows();
     let components = form.component_rows();
     let designs = state.db.list_custom_designs().await?;
-    let panel = match apply_drawing(&template, components.as_deref(), &rows, &designs) {
+    let drawn = apply_drawing(&template, components.as_deref(), &rows, &designs);
+    // Trying colors (M5c): the script sends what was tapped, once.
+    let shown = drawn.as_ref().unwrap_or(&template);
+    let (trial, message) = try_colors(trial, &form, shown, &palettes);
+    let panel = match drawn {
         Ok(changed) => LivePanel {
             unsaved: changed != template,
             errors: vec![],
@@ -1237,15 +1311,45 @@ pub async fn shapes_preview(
                 &row_of_each_piece(&rows),
                 components.as_deref().map(row_of_each_component),
                 design,
+                &trial,
             )),
+            colors: TryView::new(&changed, &palettes, &trial, message),
         },
         Err(errors) => LivePanel {
             unsaved: true,
             errors,
             drawing: None,
+            colors: TryView::new(&template, &palettes, &trial, message),
         },
     };
     render(StatusCode::OK, panel)
+}
+
+/// Apply what the editor's script sent for trying colors: a color tapped
+/// (`try_pick_palette` + `try_pick`), the color put down (`try_drop`), or
+/// a part tapped (`try_tap`). The same rules and words as the customer
+/// page (`Trial`); returns the new state and why a tap didn't paint.
+fn try_colors(
+    trial: Trial,
+    form: &FormData,
+    template: &Product,
+    palettes: &[Palette],
+) -> (Trial, Option<String>) {
+    let (palette, color) = (form.text("try_pick_palette"), form.text("try_pick"));
+    if !palette.is_empty() && !color.is_empty() {
+        return (trial.pick(&palette, &color), None);
+    }
+    if form.checked("try_drop") {
+        return (trial.put_down(), None);
+    }
+    let part = form.text("try_tap");
+    if part.is_empty() {
+        return (trial, None);
+    }
+    match trial.tap(template, palettes, &part) {
+        Ok(next) => (next, None),
+        Err(message) => (trial, Some(message)),
+    }
 }
 
 /// `POST /templates/{id}/width`: a built template at another strap width.

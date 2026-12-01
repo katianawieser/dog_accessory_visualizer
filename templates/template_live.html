@@ -46,3 +46,22 @@
   {% endif %}
 </div>
 {% endif %}
+{# Trying colors (M5c): tap a color, then a part of the drawing. The state
+   is in the hidden try: fields (joined to the drawing form), which come
+   back with every preview; the server decides, as on the customer page.
+   Not saved with the template. #}
+<div id="live-try" data-live{% if colors.picked.is_some() %} data-picked{% endif %} class="try-colors-editor">
+  {% for (name, value) in colors.fields %}<input type="hidden" name="{{ name }}" value="{{ value }}" form="shapes-form">{% endfor %}
+  <p class="try-hint"><small>
+    {% if let Some(color) = colors.picked %}<strong>Now click a part</strong> of the drawing to make it {{ color }}; Esc to stop.
+    {% else %}<strong>Try colors:</strong> click a color, then a part of the drawing. Only for trying: not saved.{% endif %}
+  </small></p>
+  {% if let Some(message) = colors.message %}<p class="try-message" role="alert">{{ message }}</p>{% endif %}
+  {% for palette in colors.palettes %}
+  <ul class="swatches" aria-label="{{ palette.name }}">
+    {% for (chip, can_pick, picked) in palette.colors %}
+    <li><button type="button" class="swatch-button{% if picked %} picked{% endif %}" data-try-palette="{{ palette.name }}" data-try-color="{{ chip.name }}"{% if !can_pick %} disabled{% endif %}{% if picked %} aria-pressed="true"{% endif %}>{% include "chip.html" %}</button></li>
+    {% endfor %}
+  </ul>
+  {% endfor %}
+</div>

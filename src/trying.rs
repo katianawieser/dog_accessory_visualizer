@@ -32,6 +32,11 @@ pub struct Trial {
 
 const PART_PREFIX: &str = "part:";
 
+/// In the template editor (M5c) the same state travels as hidden fields of
+/// the drawing form, each name prefixed with this (`try:part:Strap`), so it
+/// can't clash with the form's own fields. Never saved.
+pub const FORM_PREFIX: &str = "try:";
+
 impl Trial {
     /// The state from an address's query pairs (unknown keys ignored).
     pub fn from_query(pairs: &[(String, String)]) -> Trial {
@@ -73,6 +78,31 @@ impl Trial {
             pairs.push(("pick".into(), color.clone()));
         }
         pairs
+    }
+
+    /// The state from the editor's form fields (`try:`-prefixed; others ignored).
+    pub fn from_form(pairs: &[(String, String)]) -> Trial {
+        let ours: Vec<(String, String)> = pairs
+            .iter()
+            .filter_map(|(k, v)| Some((k.strip_prefix(FORM_PREFIX)?.to_string(), v.clone())))
+            .collect();
+        Trial::from_query(&ours)
+    }
+
+    /// The editor's hidden fields for this state.
+    pub fn to_form(&self) -> Vec<(String, String)> {
+        self.to_pairs()
+            .into_iter()
+            .map(|(k, v)| (format!("{FORM_PREFIX}{k}"), v))
+            .collect()
+    }
+
+    /// Putting the color in hand down (Escape in the editor).
+    pub fn put_down(&self) -> Trial {
+        Trial {
+            picked: None,
+            chosen: self.chosen.clone(),
+        }
     }
 
     /// Tapping a color: it's now in hand (tapping it again puts it down).
@@ -306,5 +336,20 @@ mod tests {
         draft.zones.clear();
         let all = [template.clone(), draft];
         assert_eq!(ready(&all, &palettes), vec![&all[0]]);
+    }
+
+    #[test]
+    fn the_editor_carries_the_state_in_prefixed_form_fields() {
+        let trial = Trial::default()
+            .pick("Biothane", "Moss")
+            .tap(&collar(), &demo::palettes(), "Tip")
+            .unwrap();
+        let fields = trial.to_form();
+        assert_eq!(fields[0], ("try:part:Tip".to_string(), "Moss".to_string()));
+        let mut form = fields.clone();
+        form.push(("piece_count".into(), "3".into())); // the form's own fields
+        assert_eq!(Trial::from_form(&form), trial);
+        assert_eq!(trial.put_down().picked, None);
+        assert_eq!(trial.put_down().chosen, trial.chosen);
     }
 }

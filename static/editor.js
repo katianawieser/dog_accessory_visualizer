@@ -36,6 +36,13 @@
 //    rule here is "nearest point within reach", which depends on the
 //    drawing's zoom on screen.
 //
+// 9. Trying colors (M5c): click a color under the drawing, then a part of
+//    the drawing, as on the customer page. While a color is in hand
+//    (`#live-try[data-picked]`, the server's call), a click on a part paints
+//    it instead of selecting it; Esc puts the color down. The script only
+//    sends what was clicked (`try_pick`, `try_tap`, `try_drop`) with the
+//    preview; the state and every rule live on the server (`Trial`).
+//
 // Component rows (M4f) are part of the same form but sit in their own
 // section of the page, joined to it by `form="shapes-form"`. Events from
 // them don't bubble through the <form> element, so the listeners below
@@ -88,13 +95,13 @@
   let timer = null;
   let latest = 0; // replies can arrive out of order: only the newest counts
 
-  async function refresh() {
+  // `extra`: [name, value] pairs sent once with the form (trying colors).
+  async function refresh(extra = []) {
     const asked = ++latest;
     try {
-      const reply = await fetch(form.dataset.preview, {
-        method: "POST",
-        body: new URLSearchParams(new FormData(form)),
-      });
+      const body = new URLSearchParams(new FormData(form));
+      for (const [name, value] of extra) body.append(name, value);
+      const reply = await fetch(form.dataset.preview, { method: "POST", body });
       // While dragging, don't swap the drawing out from under the pointer;
       // the drop sends the form again anyway.
       if (!reply.ok || asked !== latest || drag) return;
@@ -102,6 +109,7 @@
       for (const part of html.querySelectorAll("[data-live]")) {
         document.getElementById(part.id)?.replaceWith(part);
       }
+      showPainting();
       showSelection();
     } catch {
       // Offline or the server stopped: the Preview button still works.
@@ -330,6 +338,13 @@
 
   preview.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || !svg()?.contains(event.target)) return;
+    // A color in hand: a click on a part paints it (section 9).
+    if (painting()) {
+      event.preventDefault();
+      const part = event.target.closest("[data-zone]")?.dataset.zone;
+      if (part) refresh([["try_tap", part]]);
+      return;
+    }
     const onHandle = event.target.closest(".handle");
     const shape = event.target.closest("[data-piece]");
     if (!onHandle && !shape) {
@@ -528,6 +543,10 @@
 
   document.addEventListener("keydown", (event) => {
     if (typing()) return; // keys belong to the box being typed in
+    if (event.key === "Escape" && painting()) {
+      refresh([["try_drop", "on"]]);
+      return;
+    }
     const command = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
 
@@ -595,6 +614,23 @@
       select(null);
     }
   }
+
+  // --- 9. Trying colors ---------------------------------------------------
+
+  const painting = () => Boolean(document.querySelector("#live-try[data-picked]"));
+  const editorBox = document.querySelector(".editor");
+  function showPainting() {
+    editorBox?.classList.toggle("painting", painting());
+    if (painting()) select(null); // no selection handles while painting
+  }
+
+  // The color buttons are replaced with the panel, so listen on the page.
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-try-color]");
+    if (!button || button.disabled) return;
+    refresh([["try_pick_palette", button.dataset.tryPalette], ["try_pick", button.dataset.tryColor]]);
+  });
+  showPainting();
 
   // --- 6. A bigger drawing -----------------------------------------------
 
