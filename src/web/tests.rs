@@ -849,6 +849,18 @@ async fn two_tone(db: &Repository) -> Product {
     db.get_template(TemplateId(HAND_DRAWN)).await.unwrap().item
 }
 
+/// The hand-drawn leash as a component design (shapes live in designs since
+/// M4g-3): its id (`NEXT_ID`) and drawing.
+async fn drawn_design(db: &Repository) -> (TemplateId, Product) {
+    let mut drawing = crate::fixtures::leash();
+    drawing.name = "Drawn".into();
+    let id = db
+        .create_design(&drawing, crate::components::StrapWidth::W5_8)
+        .await
+        .unwrap();
+    (id, drawing)
+}
+
 #[tokio::test]
 async fn the_editor_shows_every_shape_as_a_row() {
     let (app, db) = setup().await;
@@ -862,7 +874,13 @@ async fn the_editor_shows_every_shape_as_a_row() {
     }
     let n = t.pieces.len();
     assert!(page.contains(&format!("name=\"piece_count\" value=\"{n}\"")));
-    assert!(page.contains("+ Add a shape"));
+    // A template's old shapes can be changed, not added to (M4g-3)…
+    assert!(page.contains("Old shapes"));
+    assert!(!page.contains("+ Add a shape") && !page.contains("⧉"));
+    // …a component design's can.
+    let (design, _) = drawn_design(&db).await;
+    let page = get(&app, &format!("/components/{}", design.0)).await.html;
+    assert!(page.contains("+ Add a shape") && page.contains("⧉"));
     // The first can't move up, the last can't move down.
     assert!(!page.contains("value=\"up:0\""));
     assert!(page.contains("value=\"down:0\""));
@@ -872,7 +890,7 @@ async fn the_editor_shows_every_shape_as_a_row() {
 #[tokio::test]
 async fn saving_shapes() {
     let (app, db) = setup().await;
-    let t = two_tone(&db).await;
+    let (id, t) = drawn_design(&db).await;
     let mut rows = PieceRow::of(&t);
     rows[0].remove = true; // the clip
     rows[1].fill = FIXED.into(); // the swivel: fixed red
@@ -880,13 +898,16 @@ async fn saving_shapes() {
     let added = add_row(&t, &mut rows);
     rows[added].label = "Keeper".into();
 
-    let uri = format!("/templates/{HAND_DRAWN}/shapes");
+    // A template refuses new shapes (the page never offers it)…
+    let template = format!("/templates/{HAND_DRAWN}/shapes");
+    let reply = post(&app, &template, &shapes_form(&rows, "&action=save")).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+
+    // …a design takes them.
+    let uri = format!("/components/{}/shapes", id.0);
     let reply = post(&app, &uri, &shapes_form(&rows, "&action=save")).await;
-    assert_eq!(
-        reply.location,
-        Some(format!("/templates/{HAND_DRAWN}#shapes"))
-    );
-    let saved = two_tone(&db).await;
+    assert_eq!(reply.location, Some(format!("/components/{}#shapes", id.0)));
+    let saved = db.get_template(id).await.unwrap().item;
     assert_eq!(saved.pieces.len(), t.pieces.len());
     assert_eq!(saved.pieces[0].label, "Swivel");
     assert_eq!(
@@ -1046,16 +1067,12 @@ async fn adding_a_shape_shows_a_ready_row_then_save_keeps_it() {
     // What went wrong in real use: a copied template, shapes added, nothing
     // saved. Now "Add a shape" gives a labelled row (unsaved, said so), and
     // saving the form as it comes back keeps it.
+    // (Since M4g-3 only component designs take new shapes.)
     let (app, db) = setup().await;
-    let reply = post(
-        &app,
-        "/templates",
-        "name=My+collar&start=copy&copy_of=3&strap_palette=Biothane&hardware_palette=Hardware+finish&width=240&height=640",
-    )
-    .await;
-    let page_uri = reply.location.unwrap();
-    let id: i64 = page_uri.rsplit('/').next().unwrap().parse().unwrap();
-    let copy = db.get_template(TemplateId(id)).await.unwrap().item;
+    let (design, _) = drawn_design(&db).await;
+    let id = design.0;
+    let page_uri = format!("/components/{id}");
+    let copy = db.get_template(design).await.unwrap().item;
     let n = copy.pieces.len();
 
     let uri = format!("{page_uri}/shapes");
@@ -1093,8 +1110,8 @@ async fn adding_a_shape_shows_a_ready_row_then_save_keeps_it() {
 #[tokio::test]
 async fn duplicating_a_shape_shows_the_copy_unsaved() {
     let (app, db) = setup().await;
-    let t = two_tone(&db).await;
-    let uri = format!("/templates/{HAND_DRAWN}/shapes");
+    let (id, t) = drawn_design(&db).await;
+    let uri = format!("/components/{}/shapes", id.0);
     let reply = post(&app, &uri, &shapes_form(&PieceRow::of(&t), "&duplicate=0")).await;
     assert_eq!(reply.status, StatusCode::OK);
     assert!(
@@ -1103,7 +1120,7 @@ async fn duplicating_a_shape_shows_the_copy_unsaved() {
             .contains(r#"name="piece_label_1" value="Clip copy""#)
     );
     assert!(reply.html.contains("Not saved yet."));
-    assert_eq!(two_tone(&db).await, t, "nothing saved");
+    assert_eq!(db.get_template(id).await.unwrap().item, t, "nothing saved");
 }
 
 #[tokio::test]
@@ -1163,7 +1180,8 @@ async fn a_built_template_lists_its_components_and_changes_width() {
     // Built shapes say which component drew them, and have no row (-1).
     assert!(page.contains(r#"data-piece="0" data-component="0""#));
     assert!(page.contains(r#"data-rows="-1 -1"#));
-    assert!(page.contains("Custom shapes"));
+    // Components only: no shapes section on a template without old shapes.
+    assert!(!page.contains("Old shapes") && !page.contains("+ Add a shape"));
 
     let before = db.get_template(TemplateId(FI_CLASSIC)).await.unwrap().item;
     let uri = format!("/templates/{FI_CLASSIC}/width");
@@ -1299,7 +1317,7 @@ async fn components_are_added_from_the_tray_moved_and_saved() {
     let reply = post(&app, &uri, &body).await;
     assert_eq!(
         reply.location,
-        Some(format!("/templates/{FI_CLASSIC}#shapes"))
+        Some(format!("/templates/{FI_CLASSIC}#components"))
     );
     let after = db.get_template(TemplateId(FI_CLASSIC)).await.unwrap().item;
     let build = after.build.as_ref().unwrap();
@@ -1331,7 +1349,7 @@ async fn the_drawing_tells_the_script_how_components_move() {
     assert!(page.contains(r#"data-axis="horizontal""#));
     assert!(page.contains(r#"data-components="0 1 2 3 4 5 6""#));
     assert!(page.contains(r#"data-snap="0:0 0:230 0:440 1:0 2:28"#));
-    assert!(page.contains(r#"name="ungroup" value="4""#));
+    assert!(page.contains(r#"name="copy_component" value="4""#));
     // A leash hangs down.
     let leash = get(&app, &format!("/templates/{LEASH_TWO_TONE}"))
         .await
@@ -1343,41 +1361,55 @@ async fn the_drawing_tells_the_script_how_components_move() {
 }
 
 #[tokio::test]
-async fn ungrouping_a_component_from_the_editor() {
+async fn copying_a_component_into_your_own() {
     use crate::component_rows::ComponentRow;
     let (app, db) = setup().await;
     const FI_CLASSIC: i64 = 5;
     let saved = db.get_template(TemplateId(FI_CLASSIC)).await.unwrap().item;
     let mut rows = ComponentRow::of(saved.build.as_ref().unwrap());
-    rows[2].remove = true; // the strapkeeper: drawn components ≠ rows now
+    rows[4].at = "150".into(); // an unsaved move: kept on the page
     let uri = format!("/templates/{FI_CLASSIC}/shapes");
 
-    let body = shapes_form(&[], &components_form(&rows)) + "&ungroup=4";
+    let body = shapes_form(&[], &components_form(&rows)) + "&copy_component=5";
     let reply = post(&app, &uri, &body).await;
     assert_eq!(reply.status, StatusCode::OK);
-    assert!(reply.html.contains("Not saved yet."));
     assert!(
         reply
             .html
-            .contains(r#"name="piece_label_0" value="Nameplate""#)
+            .contains("Copied into your components as “Fi mount copy”")
     );
     assert!(
         reply
             .html
-            .contains(r#"name="piece_label_2" value="Nameplate · rivet 2""#)
+            .contains(&format!(r#"href="/components/{NEXT_ID}""#))
     );
-    assert!(reply.html.contains(r#"name="comp_rows" value="6""#));
-    assert!(reply.html.contains(r#"data-components="0 1 3 4 5""#));
+    assert!(
+        reply.html.contains(r#"value="design:Fi mount copy""#),
+        "in the tray"
+    );
+    assert!(
+        reply.html.contains(r#"name="comp_at_4" value="150""#),
+        "unsaved kept"
+    );
     assert_eq!(
         db.get_template(TemplateId(FI_CLASSIC)).await.unwrap().item,
         saved
     );
+    let design = db.get_template(TemplateId(NEXT_ID)).await.unwrap().item;
+    assert!(design.pieces.iter().any(|p| p.label == "tracker"));
 
-    // The strap can't be ungrouped; the page says why.
-    let body = shapes_form(&[], &components_form(&rows)) + "&ungroup=0";
+    // Again: a free name. The strap can't be copied.
+    let body = shapes_form(&[], &components_form(&rows)) + "&copy_component=5";
+    assert!(
+        post(&app, &uri, &body)
+            .await
+            .html
+            .contains("“Fi mount copy 2”")
+    );
+    let body = shapes_form(&[], &components_form(&rows)) + "&copy_component=0";
     let reply = post(&app, &uri, &body).await;
     assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(reply.html.contains("The strap can&#39;t be ungrouped"));
+    assert!(reply.html.contains("The strap can&#39;t be copied"));
 }
 
 #[tokio::test]

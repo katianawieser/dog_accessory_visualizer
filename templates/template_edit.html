@@ -102,14 +102,19 @@
         and the buckle, keepers, rivets and Fi mount all follow. Each one sits
         at a distance along the strap (from its start), so it can only slide
         along it: drag it in the drawing (it snaps to other components and the
-        strap's ends, else to every 5) or use the arrow keys. “Ungroup” turns
-        one into custom shapes. Components are saved with the shapes (“Save
+        strap's ends, else to every 5) or use the arrow keys. “Copy into my own
+        component” starts one of your own from it, to change its shapes. Components are saved with the shapes (“Save
         drawing”).</small></p>
       {# These boxes belong to the drawing form further down (form=…): one
          Save, one live preview and one undo for components and shapes. The
          off-screen button comes first so Enter in a box here saves, rather
          than pressing a tray button. #}
       <button type="submit" form="shapes-form" name="action" value="save" class="default-submit" tabindex="-1" aria-hidden="true">Save drawing</button>
+      {# Without a shapes section, the drawing form's problems show here. #}
+      {% if !own_shapes && piece_count == 0 %}
+      {% let errors = pieces_errors %}
+      {% include "form_errors.html" %}
+      {% endif %}
       <input type="hidden" name="comp_rows" value="{{ build.components.len() }}" form="shapes-form">
       <ol class="component-rows">
         {% for c in build.components %}
@@ -170,7 +175,7 @@
           {% endif %}
           {% if c.removable %}
           <div class="piece-actions">
-            <button type="submit" form="shapes-form" name="ungroup" value="{{ i }}" formaction="{{ base }}/shapes#piece-{{ piece_count }}" class="small secondary outline" title="Turn it into custom shapes you can change one by one. They stop following the strap width.">Ungroup</button>
+            <button type="submit" form="shapes-form" name="copy_component" value="{{ i }}" formaction="{{ base }}/shapes#components" class="small secondary outline" title="Make a component of your own that looks just like this one, to change its shapes. This template keeps the original.">Copy into my own component</button>
             <label class="remove"><input type="checkbox" name="comp_remove_{{ i }}"{% if c.row.remove %} checked{% endif %} form="shapes-form"> Remove</label>
           </div>
           {% endif %}
@@ -185,7 +190,12 @@
       </div>
       <p><small>A new component takes the strap's part (metal: the hardware
         part). To give it its own color, add a part under “Parts”, then choose
-        it here. For anything else, add custom shapes below.</small></p>
+        it here. Anything the built-in ones don't cover, draw as
+        <a href="/components">your own component</a>.</small></p>
+      {% if let Some((copied_name, copied_href)) = copied %}
+      <p class="ok">✓ Copied into your components as “{{ copied_name }}”: <a href="{{ copied_href }}">change its shapes</a>, then add it from the tray.</p>
+      {% endif %}
+      <button type="submit" form="shapes-form" name="action" value="save">Save drawing</button>
     </article>
     {% endif %}
 
@@ -224,8 +234,15 @@
       </form>
     </article>
 
+    {% if own_shapes || piece_count > 0 %}
     <article id="shapes">
-      <header><strong>{% if build.is_some() %}Custom shapes{% else %}Shapes{% endif %}</strong> <small>drawn in this order: later ones on top{% if build.is_some() %}, over the components{% endif %}</small></header>
+      <header><strong>{% if own_shapes %}Shapes{% else %}Old shapes{% endif %}</strong> <small>drawn in this order: later ones on top{% if build.is_some() %}, over the components{% endif %}</small></header>
+      {% if !own_shapes %}
+      <p><small>This template was drawn from shapes before components existed.
+        Templates are now built only from components, so these can be changed
+        or removed but not added to: rebuild it with a strap and components
+        above, then remove the shapes they replace.</small></p>
+      {% endif %}
       <p><small>X and Y are the top-left corner, or a circle's center. Circles
         use Radius; other shapes use Width and Height, a rounded end or
         triangle also uses Side, and a rounded rectangle or clipped corners
@@ -270,7 +287,7 @@
               <div class="piece-actions">
                 {% if p.can_up %}<button type="submit" name="move" value="up:{{ i }}" formaction="{{ base }}/shapes#piece-{{ i - 1 }}" class="small secondary outline" aria-label="Move {{ p.row.label }} up" title="Move up (drawn earlier, underneath)">↑</button>{% endif %}
                 {% if p.can_down %}<button type="submit" name="move" value="down:{{ i }}" formaction="{{ base }}/shapes#piece-{{ i + 1 }}" class="small secondary outline" aria-label="Move {{ p.row.label }} down" title="Move down (drawn later, on top)">↓</button>{% endif %}
-                <button type="submit" name="duplicate" value="{{ i }}" formaction="{{ base }}/shapes#piece-{{ i + 1 }}" class="small secondary outline" aria-label="Duplicate {{ p.row.label }}" title="Duplicate (Cmd/Ctrl+C, then V)">⧉</button>
+                {% if own_shapes %}<button type="submit" name="duplicate" value="{{ i }}" formaction="{{ base }}/shapes#piece-{{ i + 1 }}" class="small secondary outline" aria-label="Duplicate {{ p.row.label }}" title="Duplicate (Cmd/Ctrl+C, then V)">⧉</button>{% endif %}
                 <label class="remove"><input type="checkbox" name="piece_remove_{{ i }}"{% if p.row.remove %} checked{% endif %}> Remove</label>
               </div>
             </div>
@@ -279,12 +296,19 @@
         </ol>
         {% if pieces.is_empty() %}<p><em>No shapes yet. Add one to start drawing.</em></p>{% endif %}
         <div class="actions">
-          <button type="submit" name="action" value="add" formaction="{{ base }}/shapes#piece-{{ piece_count }}" class="secondary outline">+ Add a shape</button>
+          {% if own_shapes %}<button type="submit" name="action" value="add" formaction="{{ base }}/shapes#piece-{{ piece_count }}" class="secondary outline">+ Add a shape</button>{% endif %}
           <button type="submit" name="action" value="save">Save drawing</button>
           <button type="submit" name="action" value="preview" formaction="{{ base }}/shapes#preview" class="secondary preview-button">Preview</button>
         </div>
       </form>
     </article>
+    {% else %}
+    {# A template without old shapes: the drawing form has only the
+       components (joined with form=), so it's just this empty shell. #}
+    <form method="post" action="{{ base }}/shapes#components" id="shapes-form" class="shapes-form" data-preview="{{ base }}/shapes/preview" hidden>
+      <input type="hidden" name="piece_count" value="0">
+    </form>
+    {% endif %}
   </section>
 </div>
 

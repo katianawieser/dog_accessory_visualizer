@@ -36,8 +36,8 @@ use super::forms::{FormData, OptionView, size};
 use super::palettes::ChipView;
 use super::{AppError, AppState, render};
 use crate::component_rows::{
-    ComponentRow, DESIGN_PREFIX, KINDS, STRAP_ENDS, add_component, apply_drawing,
-    row_of_each_component, ungroup,
+    ComponentRow, DESIGN_PREFIX, KINDS, STRAP_ENDS, add_component, apply_components, apply_drawing,
+    row_of_each_component,
 };
 use crate::components::{self, Axis, Build, CustomDesign, StrapWidth};
 use crate::db::DbError;
@@ -593,6 +593,10 @@ struct EditPage {
     /// A component design: the strap width choices it can be drawn at.
     design: Option<Vec<OptionView>>,
     delete_errors: Vec<String>,
+    /// A component just copied into a new design: (name, address).
+    copied: Option<(String, String)>,
+    /// Shapes can be added here: a component design, not a template.
+    own_shapes: bool,
     name: String,
     /// The saved template has problems.
     draft: bool,
@@ -831,6 +835,8 @@ struct Kept {
     strap: Option<(StrapStartFields, Vec<String>)>,
     /// Why the template (a design in use) can't be deleted.
     delete: Vec<String>,
+    /// A component just copied into a design: (its name, its address).
+    copied: Option<(String, String)>,
 }
 
 /// The shapes form as sent, its problems, and (from Preview or a move,
@@ -965,6 +971,8 @@ async fn edit_page(
             }),
             base,
             delete_errors: kept.delete,
+            copied: kept.copied,
+            own_shapes: design.is_some(),
             build,
             settings,
             settings_errors,
@@ -1061,8 +1069,12 @@ pub async fn parts(
 /// buttons (`action=save`, also what Enter presses) save. Preview
 /// (`action=preview`), "Add a shape" (`action=add`), a row's duplicate
 /// button (`duplicate=3`), the arrows (`move=up:3`), the tray and a
-/// component's Ungroup (`ungroup=4`) show the page drawn
-/// from the unsaved rows instead.
+/// component's "Copy into my own component" (`copy_component=4`) show the
+/// page drawn from the unsaved rows instead.
+///
+/// Templates are built from components only (M4g-3): a template's old
+/// shapes (from before components) can be changed or removed, never added
+/// to; only a component design gets new shapes.
 pub async fn shapes(
     State(state): State<AppState>,
     Path(id): Path<i64>,
@@ -1070,27 +1082,35 @@ pub async fn shapes(
 ) -> Result<Response, AppError> {
     let id = TemplateId(id);
     let template = state.db.get_template(id).await?.item;
+    let (base, design) = place_of(&state, id).await?;
     let form = FormData::new(pairs);
     let mut rows = form.piece_rows();
+    let action = form.text("action");
+    let adds_shapes =
+        action == "add" || !form.text("duplicate").is_empty() || rows.len() > template.pieces.len();
+    if design.is_none() && adds_shapes {
+        return Err(AppError::BadRequest); // the page never offers it
+    }
     let mut components = form.component_rows();
     let designs = state.db.list_custom_designs().await?;
     if let Some(components) = &mut components {
         // The tray: `add_component=keeper`.
         add_component(&template, components, &form.text("add_component"), &designs);
     }
-    // A row's Ungroup button: `ungroup=4`.
+    // A row's "Copy into my own component": `copy_component=4`.
     let mut refused = Vec::new();
-    if let (Some(components), Ok(index)) = (&mut components, form.text("ungroup").parse::<usize>())
+    let mut copied = None;
+    if let (Some(components), Ok(row)) = (&components, form.text("copy_component").parse::<usize>())
     {
-        if let Err(problems) = ungroup(&template, components, &mut rows, index, &designs) {
-            refused = problems;
+        match copy_component(&state, &template, components, row, &designs).await? {
+            Ok(done) => copied = Some(done),
+            Err(problems) => refused = problems,
         }
     }
     move_row(&mut rows, &form.text("move"));
     if let Ok(index) = form.text("duplicate").parse::<usize>() {
         duplicate_row(&mut rows, index);
     }
-    let action = form.text("action");
     if action == "add" {
         add_row(&template, &mut rows);
     }
@@ -1099,8 +1119,12 @@ pub async fn shapes(
     let (errors, unsaved) = match apply_drawing(&template, components.as_deref(), &rows, &designs) {
         Ok(changed) if save => match state.db.update_template(id, &changed).await {
             Ok(()) => {
-                let (base, _) = place_of(&state, id).await?;
-                return Ok(Redirect::to(&format!("{base}#shapes")).into_response());
+                let at = if design.is_some() {
+                    "shapes"
+                } else {
+                    "components"
+                };
+                return Ok(Redirect::to(&format!("{base}#{at}")).into_response());
             }
             Err(e) => (vec![form_problem(e)?], None),
         },
@@ -1120,9 +1144,70 @@ pub async fn shapes(
             errors,
             unsaved,
         }),
+        copied,
         ..Kept::default()
     };
     edit_page(&state, id, status, kept).await
+}
+
+/// "Copy into my own component" (M4g-3): component row `row`, as the form
+/// has it now, becomes a new component design ("Nameplate copy"), looking
+/// exactly the same (see `designs::from_component`). The template itself
+/// isn't changed: the copy appears in the tray, to change and then use.
+/// Returns the new design's name and address, or why it can't be copied.
+async fn copy_component(
+    state: &AppState,
+    template: &Product,
+    rows: &[ComponentRow],
+    row: usize,
+    designs: &[CustomDesign],
+) -> Result<Result<(String, String), Vec<String>>, AppError> {
+    let applied = match apply_components(template, rows, designs) {
+        Ok(applied) => applied,
+        Err(problems) => return Ok(Err(problems)),
+    };
+    let Some(drawn) = row_of_each_component(rows).iter().position(|&r| r == row) else {
+        return Ok(Err(vec![
+            "That component is ticked for removal, so there's nothing to copy.".into(),
+        ]));
+    };
+    let label = rows[row].label.trim();
+    let name = free_name(state, &format!("{label} copy")).await?;
+    let Some((drawing, width)) = designs::from_component(&applied, drawn, &name) else {
+        return Ok(Err(vec![
+            "The strap can't be copied: everything else sits on it.".into(),
+        ]));
+    };
+    let id = state.db.create_design(&drawing, width).await?;
+    Ok(Ok((name, format!("/components/{}", id.0))))
+}
+
+/// `wanted`, or "wanted 2", "wanted 3"… whichever no template or component
+/// is called yet (they share one set of names).
+async fn free_name(state: &AppState, wanted: &str) -> Result<String, AppError> {
+    let mut taken: Vec<String> = state
+        .db
+        .list_templates()
+        .await?
+        .into_iter()
+        .map(|t| t.item.name)
+        .collect();
+    taken.extend(
+        state
+            .db
+            .list_designs()
+            .await?
+            .into_iter()
+            .map(|(t, _)| t.item.name),
+    );
+    let free = |name: &str| !taken.iter().any(|t| same_name(t, name));
+    if free(wanted) {
+        return Ok(wanted.to_string());
+    }
+    Ok((2..)
+        .map(|n| format!("{wanted} {n}"))
+        .find(|name| free(name))
+        .expect("some number is free"))
 }
 
 /// `POST /templates/{id}/shapes/preview`: the live preview. Takes the shapes

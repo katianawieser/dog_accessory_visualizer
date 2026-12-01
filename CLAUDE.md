@@ -369,6 +369,21 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   templates (`Kept.delete`). `fixtures::triangle_design()`. 181 tests.
   Lesson: rebuild before starting the test server (a stale binary crashed).
 
+- **M4g-3 done (M4g complete):** `designs::from_component(template, i,
+  name)` (draw alone far away to measure reach, then with anchor at the
+  centre; parts → slots with palettes; labels lose "X · "); `ungroup`
+  removed; POST shapes `copy_component=i` → `copy_component()` +
+  `free_name()` ("X copy", "X copy 2"), page re-shown with `copied` notice
+  (EditPage `copied`, `own_shapes`). Templates: shapes section only for
+  designs or OLD shapes ("Old shapes", no add/⧉; server 400 if a template
+  gains rows/add/duplicate); otherwise a hidden empty `#shapes-form`;
+  drawing-form errors shown in the components section; visible "Save
+  drawing" there; template saves redirect `#components`. Shape-editor web
+  tests now use `drawn_design()` (the fixture leash as a design). Her db:
+  backed up to `visualizer.db.before-m4g3`, migrated to 6, copies 8, 9, 10,
+  12 + design 11 "Fi Kepper" (made via forms, scratchpad `convert.py`).
+  181 tests. Next: M5 (customer view).
+
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking
 Claude to recolor the brand's product photos with colors from its chart.

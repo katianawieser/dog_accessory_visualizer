@@ -678,6 +678,35 @@ harness later would need several).
   in Firefox: design → tray → slot filled with the strap's part → saved,
   "Ready"; on a leash the triangle points down the strap.
 
+### M4g-3: templates are components only; her templates rebuilt
+
+- **No new shapes on templates.** The shapes section shows only on a
+  component design, or on a template that still has shapes from before
+  components ("Old shapes": change or remove them, nothing to add; no Add
+  or ⧉ buttons, and the server refuses new rows with 400). A template
+  without old shapes has no shapes section at all; its drawing form is an
+  empty shell the component rows join, so its problems now show in the
+  components section (a test caught them vanishing) and it has a visible
+  "Save drawing" button there.
+- **Ungroup is gone; "Copy into my own component" replaces it.** It turns
+  the component (as the form has it now) into a new design called "X copy"
+  (or "X copy 2"…), drawn at the template's width so it looks identical
+  placed back (tested shape for shape), each part it uses becoming a slot
+  of the same name and palette. Trick: draw it once far from any edge to
+  measure its reach from the anchor, then again with the anchor at the
+  centre of a canvas just that big: no negative coordinates. The template
+  isn't changed (unsaved edits are kept on the page); the copy appears in
+  the tray, with a link to change its shapes.
+- **Her four shape-only templates were rebuilt as copies** in her database
+  (backup `visualizer.db.before-m4g3`), through the app's own forms (a
+  script posting what the pages post): "Leash: single color / two tone
+  (components)" at 5/8", "Collar: two tone (components)" at 1", and "Collar
+  with Fi Keppers (components)" = the two-tone collar plus a new component
+  "Fi Kepper" (her three overlapping triangles, slot "Keeper", drawn at
+  1-1/2", the nearest width to her 40-unit strap). Every part name matched
+  the starters'; all four are "Ready". The originals are untouched for her
+  to compare and delete.
+
 ## Respecting other people's work
 
 The app was inspired by one company's tool, but the repo contains no

@@ -13,8 +13,8 @@
 //! on a template with another width, it's scaled by the ratio (Katiana's
 //! choice), like the built-in components.
 
-use crate::components::StrapWidth;
-use crate::models::{Fill, Piece, Shape, Template, Zone};
+use crate::components::{Axis, Build, Component, Placed, StrapWidth};
+use crate::models::{Fill, Piece, Shape, Template, Zone, same_name};
 
 /// The slot a new design starts with.
 pub const FIRST_SLOT: &str = "Main";
@@ -77,6 +77,83 @@ pub fn with_underlay(svg: &str, underlay: &str) -> String {
     }
 }
 
+/// Space left around a copied component on its design canvas.
+const COPY_MARGIN: u32 = 8;
+
+/// "Copy into my own component" (M4g-3): component `index` of `template`'s
+/// build as a new design called `name`, drawn at the template's strap width
+/// so it looks exactly the same when placed back. Each part it uses becomes
+/// a color slot of the same name (offering that part's palette); fixed
+/// colors and rings stay. Its shapes are drawn across the strap, around the
+/// anchor at the canvas centre, on a canvas just big enough (but at least
+/// the default size, so there's room to add to it). None for the strap
+/// (everything else sits on it) or a missing component.
+pub fn from_component(
+    template: &Template,
+    index: usize,
+    name: &str,
+) -> Option<(Template, StrapWidth)> {
+    let build = template.build.as_ref()?;
+    let placed = build.components.get(index)?;
+    if matches!(placed.component, Component::Strap { .. }) {
+        return None;
+    }
+    let width = build.width;
+    // At `at` 0, the component's anchor lands on the build's origin.
+    let alone = |origin| Build {
+        width,
+        axis: Axis::Horizontal,
+        origin,
+        components: vec![Placed {
+            at: 0,
+            ..placed.clone()
+        }],
+    };
+    // First drawn far from the edges, to measure how far it reaches from
+    // its anchor; then again with the anchor at the new canvas's centre.
+    const FAR: u32 = 100_000;
+    let (mut half_w, mut half_h) = (5 * width.mm(), (5 * width.mm()).div_ceil(2));
+    for piece in alone((FAR, FAR)).pieces() {
+        let (l, t, r, b) = piece.shape.bounds();
+        let ring = piece.ring.unwrap_or(0).div_ceil(2);
+        // How far it reaches before/after and above/below the anchor.
+        let reach_w = FAR.saturating_sub(l).max(r.saturating_sub(FAR));
+        let reach_h = FAR.saturating_sub(t).max(b.saturating_sub(FAR));
+        half_w = half_w.max(reach_w + ring + COPY_MARGIN);
+        half_h = half_h.max(reach_h + ring + COPY_MARGIN);
+    }
+    let prefix = format!("{} · ", placed.label);
+    let mut slots: Vec<Zone> = Vec::new();
+    let pieces = alone((half_w, half_h))
+        .pieces()
+        .into_iter()
+        .map(|mut piece| {
+            if let Some(rest) = piece.label.strip_prefix(&prefix) {
+                piece.label = rest.to_string();
+            }
+            if let Fill::Zone(part) = &piece.fill {
+                if !slots.iter().any(|z| same_name(&z.name, part)) {
+                    let palette = template
+                        .zone(part)
+                        .map(|z| z.palette.clone())
+                        .unwrap_or_default();
+                    slots.push(Zone::new(part, &palette));
+                }
+            }
+            piece
+        })
+        .collect();
+    let drawing = Template {
+        name: name.trim().to_string(),
+        width: 2 * half_w,
+        height: 2 * half_h,
+        zones: slots,
+        build: None,
+        pieces,
+    };
+    Some((drawing, width))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,5 +186,69 @@ mod tests {
             with_underlay(svg, "<g/>"),
             "<svg><title>t</title><g/><path/></svg>"
         );
+    }
+
+    #[test]
+    fn a_component_copied_into_a_design_looks_the_same_placed_back() {
+        use crate::components::{CustomDesign, fi_classic_collar};
+        let template =
+            fi_classic_collar(StrapWidth::W3_4).template("Fi", "Biothane", "Hardware finish");
+        let build = template.build.as_ref().unwrap();
+        let mount = 5; // the Fi mount: keepers, rivets, tracker, brackets
+        assert_eq!(build.components[mount].label, "Fi mount");
+        let (drawing, width) = from_component(&template, mount, "My Fi mount").unwrap();
+        assert_eq!(width, StrapWidth::W3_4);
+        assert_eq!(drawing.name, "My Fi mount");
+        // Its parts became slots with their palettes; labels lost the prefix.
+        let slots: Vec<_> = drawing
+            .zones
+            .iter()
+            .map(|z| (z.name.as_str(), z.palette.as_str()))
+            .collect();
+        assert_eq!(
+            slots,
+            [
+                ("Fi keeper A", "Biothane"),
+                ("Hardware", "Hardware finish"),
+                ("Fi keeper B", "Biothane")
+            ]
+        );
+        assert!(drawing.pieces.iter().any(|p| p.label == "tracker"));
+        assert!(
+            drawing.problems(&demo::palettes()).is_empty(),
+            "{:?}",
+            drawing.problems(&demo::palettes())
+        );
+
+        // Placed back at the same spot with its slots filled by the same
+        // parts, it draws exactly the original's shapes.
+        let mut copy = build.clone();
+        let original = copy.components[mount].clone();
+        copy.components[mount].component = Component::Custom {
+            design: CustomDesign {
+                name: drawing.name.clone(),
+                drawn_at: width,
+                drawing: Box::new(drawing.clone()),
+            },
+            slots: drawing
+                .zones
+                .iter()
+                .map(|z| (z.name.clone(), z.name.clone()))
+                .collect(),
+        };
+        let shapes = |b: &Build| -> Vec<Shape> {
+            b.pieces_by_component()
+                .into_iter()
+                .filter(|(c, _)| *c == mount)
+                .map(|(_, p)| p.shape)
+                .collect()
+        };
+        let mut before = build.clone();
+        before.components[mount] = original;
+        assert_eq!(shapes(&copy), shapes(&before));
+
+        // Not the strap; not a missing component.
+        assert!(from_component(&template, 0, "Strap").is_none());
+        assert!(from_component(&template, 99, "X").is_none());
     }
 }
