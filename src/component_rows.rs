@@ -25,7 +25,7 @@
 
 use crate::components::{Build, Component, CustomDesign, Half, Material, Placed, Split, StrapEnd};
 use crate::editing::{FIXED, MAX_SIZE, PieceRow, apply_pieces, part_fill};
-use crate::models::{Fill, Hex, Template, same_name};
+use crate::models::{Fill, Hex, Template, Zone, same_name};
 
 /// A kind of component, as the form names it, with the boxes it uses
 /// (space separated, as `data-uses` on the page).
@@ -72,6 +72,21 @@ pub const KINDS: [KindChoice; 14] = [
         ..kind("custom", "Your component", "slots")
     },
 ];
+
+/// A part select's value for a part that doesn't exist yet and is made when
+/// the drawing is saved: `new:Fi keeper A` (offering the strap's palette).
+/// So a component can get colors of its own without a trip to the parts
+/// form: a Fi mount's two keepers, a nameplate.
+pub const NEW_PART: &str = "new:";
+
+/// `name` as a new part, unless the template already has a part called
+/// that (then that part).
+pub fn own_part(template: &Template, name: &str) -> String {
+    match template.zone(name) {
+        Some(zone) => zone.name.clone(),
+        None => format!("{NEW_PART}{name}"),
+    }
+}
 
 /// The tray's value for one of the maker's designs: `design:Triangle keeper`.
 pub const DESIGN_PREFIX: &str = "design:";
@@ -335,6 +350,16 @@ fn new_component(template: &Template, rows: &[ComponentRow], kind: &str) -> Opti
         "quick_release_end" | "handle" => length,
         _ => length / 2,
     };
+    // A Fi mount's two keepers are colored on their own (Katiana): each
+    // gets its own part, made on save if the template doesn't have it yet.
+    let (strap_part, tail_part) = if kind == "fi_mount" {
+        (
+            own_part(template, "Fi keeper A"),
+            own_part(template, "Fi keeper B"),
+        )
+    } else {
+        (strap_part, tail_part)
+    };
     let uses = |field: &str| choice.uses.split_whitespace().any(|f| f == field);
     Some(ComponentRow {
         kind: kind.into(),
@@ -466,6 +491,15 @@ pub fn apply_components(
     };
     let mut problems = Vec::new();
     let mut components = Vec::new();
+    // Parts chosen as "new part" (`new:Name`): made with the strap's palette.
+    let mut added: Vec<Zone> = Vec::new();
+    let new_palette = rows
+        .iter()
+        .find(|r| r.kind == "strap")
+        .and_then(|r| template.zone(&r.part))
+        .or(template.zones.first())
+        .map(|z| z.palette.clone())
+        .unwrap_or_default();
 
     for (index, row) in rows.iter().enumerate() {
         let number = index + 1;
@@ -505,6 +539,21 @@ pub fn apply_components(
             .then(|| number_box(&row.split, "“Split at”", 0, MAX_SIZE));
 
         let mut part = |name: &str, what: &str| -> String {
+            if let Some(new) = name.trim().strip_prefix(NEW_PART) {
+                let new = new.trim();
+                if new.is_empty() {
+                    problems.push(format!("{which}: give the new part a name."));
+                    return String::new();
+                }
+                if let Some(zone) = template.zone(new) {
+                    return zone.name.clone();
+                }
+                if let Some(zone) = added.iter().find(|z| same_name(&z.name, new)) {
+                    return zone.name.clone();
+                }
+                added.push(Zone::new(new, &new_palette));
+                return new.to_string();
+            }
             match template.zone(name) {
                 Some(zone) => zone.name.clone(),
                 None if name.trim().is_empty() => {
@@ -643,6 +692,7 @@ pub fn apply_components(
         return Err(vec!["A built template needs its strap.".into()]);
     }
     let mut changed = template.clone();
+    changed.zones.extend(added);
     changed.build = Some(Build {
         components,
         ..build.clone()
@@ -853,9 +903,10 @@ mod tests {
         add_component(&template, &mut rows, "nameplate", &[]);
         assert_eq!(rows[n + 2].hardware, "part:Hardware");
         add_component(&template, &mut rows, "fi_mount", &[]);
+        // Its keepers have parts of their own (this collar has them already).
         assert_eq!(
             (rows[n + 3].part.as_str(), rows[n + 3].part_b.as_str()),
-            ("Strap A", "Strap B")
+            ("Fi keeper A", "Fi keeper B")
         );
         add_component(&template, &mut rows, "handle", &[]);
         assert_eq!(rows[n + 4].at, "440", "a handle goes at the strap's end");
@@ -968,6 +1019,51 @@ mod tests {
         assert_eq!(
             add_component(&template, &mut rows, "design:Nope", &designs),
             None
+        );
+    }
+
+    #[test]
+    fn a_new_part_is_made_when_a_component_asks_for_one() {
+        // A collar without Fi keeper parts: the tray's Fi mount asks for them.
+        let template = crate::components::classic_collar(StrapWidth::W1, true).template(
+            "Collar",
+            "Biothane",
+            "Hardware finish",
+        );
+        let mut rows = ComponentRow::of(template.build.as_ref().unwrap());
+        let n = add_component(&template, &mut rows, "fi_mount", &[]).unwrap();
+        assert_eq!(
+            (rows[n].part.as_str(), rows[n].part_b.as_str()),
+            ("new:Fi keeper A", "new:Fi keeper B")
+        );
+        let changed = apply_components(&template, &rows, &[]).unwrap();
+        let added: Vec<_> = changed.zones[template.zones.len()..]
+            .iter()
+            .map(|z| (z.name.as_str(), z.palette.as_str()))
+            .collect();
+        assert_eq!(
+            added,
+            [("Fi keeper A", "Biothane"), ("Fi keeper B", "Biothane")]
+        );
+        assert!(changed.problems(&demo::palettes()).is_empty());
+
+        // Asked twice, made once; an existing part (any case) is reused.
+        let n2 = add_component(&template, &mut rows, "keeper", &[]).unwrap();
+        rows[n2].part = "new: fi KEEPER a".into();
+        let twice = apply_components(&template, &rows, &[]).unwrap();
+        assert_eq!(twice.zones.len(), template.zones.len() + 2);
+        rows[n2].part = "new:tip".into();
+        let reused = apply_components(&template, &rows, &[]).unwrap();
+        assert_eq!(reused.zones.len(), template.zones.len() + 2);
+
+        // A new part needs a name.
+        rows[n2].part = "new: ".into();
+        assert_eq!(
+            apply_components(&template, &rows, &[]).unwrap_err(),
+            vec![format!(
+                "Component {} (\"Keeper 2\"): give the new part a name.",
+                n2 + 1
+            )]
         );
     }
 }

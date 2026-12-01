@@ -36,8 +36,8 @@ use super::forms::{FormData, OptionView, size};
 use super::palettes::ChipView;
 use super::{AppError, AppState, render};
 use crate::component_rows::{
-    ComponentRow, DESIGN_PREFIX, KINDS, STRAP_ENDS, add_component, apply_components, apply_drawing,
-    row_of_each_component,
+    ComponentRow, DESIGN_PREFIX, KINDS, NEW_PART, STRAP_ENDS, add_component, apply_components,
+    apply_drawing, row_of_each_component,
 };
 use crate::components::{self, Axis, Build, CustomDesign, StrapWidth};
 use crate::db::DbError;
@@ -705,11 +705,31 @@ struct ComponentView {
     removable: bool,
 }
 
-/// A part select's choices: the template's parts, chosen ignoring case. A
-/// part that no longer exists stays listed (marked) rather than silently
-/// becoming another; nothing chosen yet shows "Choose…".
-fn part_options(template: &Product, chosen: &str) -> Vec<OptionView> {
+/// A part select's choices: the template's parts, chosen ignoring case,
+/// then "New part “suggested”" (made on save, `NEW_PART`) when there's no
+/// part of that name yet. A part that no longer exists stays listed
+/// (marked) rather than silently becoming another; nothing chosen yet
+/// shows "Choose…".
+fn part_options(template: &Product, chosen: &str, suggested: &str) -> Vec<OptionView> {
     let mut options = OptionView::list(template.zones.iter().map(|z| z.name.as_str()), chosen);
+    let new = |name: &str| OptionView {
+        value: format!("{NEW_PART}{name}"),
+        label: format!("New part “{name}”"),
+        selected: chosen
+            .trim()
+            .strip_prefix(NEW_PART)
+            .is_some_and(|c| same_name(c.trim(), name)),
+    };
+    if !suggested.trim().is_empty() && template.zone(suggested).is_none() {
+        options.push(new(suggested.trim()));
+    }
+    // A new part asked for under another name (still unsaved).
+    if let Some(other) = chosen.trim().strip_prefix(NEW_PART) {
+        if !options.iter().any(|o| o.selected) && template.zone(other).is_none() {
+            options.push(new(other.trim()));
+        }
+        return options;
+    }
     if chosen.trim().is_empty() {
         options.insert(
             0,
@@ -769,6 +789,14 @@ impl BuildView {
                         "strap" => ("Part", "Part after the split"),
                         _ => ("Part", ""),
                     };
+                    // The name a "New part" choice suggests.
+                    let label = row.label.trim();
+                    let (suggest_a, suggest_b) = match row.kind.as_str() {
+                        "fi_mount" => ("Fi keeper A", "Fi keeper B"),
+                        "strap" => ("", "Strap B"),
+                        _ => (label, ""),
+                    };
+                    let one_slot = row.slots.len() == 1;
                     ComponentView {
                         index,
                         kind: match row.kind() {
@@ -781,13 +809,18 @@ impl BuildView {
                             .iter()
                             .enumerate()
                             .map(|(j, (slot, part))| {
-                                (j, slot.clone(), part_options(template, part))
+                                let suggested = if one_slot {
+                                    label.to_string()
+                                } else {
+                                    format!("{label} {slot}")
+                                };
+                                (j, slot.clone(), part_options(template, part, &suggested))
                             })
                             .collect(),
                         part_label,
                         part_b_label,
-                        parts: part_options(template, &row.part),
-                        parts_b: part_options(template, &row.part_b),
+                        parts: part_options(template, &row.part, suggest_a),
+                        parts_b: part_options(template, &row.part_b, suggest_b),
                         hardware: fill_options(template, &row.hardware),
                         ends: key_options(&STRAP_ENDS, &row.end),
                         removable: row.kind != "strap",

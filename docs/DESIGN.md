@@ -786,6 +786,23 @@ reload; M5c the same tap-to-color on the editor's drawing (her choice).
   painted, nothing selected or moved, not "unsaved"; refusal message; Esc;
   normal selecting again; an edit keeps the tried colors.
 
+## New parts from a component's row (2026-12-01)
+
+Katiana: a Fi mount's two sides need their own colors. They always had
+their own part selects (Keeper A, Keeper B), but the tray filled both with
+the strap's part, and a new part meant a trip to the Parts form first.
+
+- Every strap-like part select now ends with **"New part “…”"** (a Fi
+  mount suggests "Fi keeper A" / "Fi keeper B", a strap's second piece
+  "Strap B", anything else its own name). The part is made when the drawing
+  is saved, offering the strap's palette (change it under Parts); a name
+  that exists is reused, and asked twice it's made once.
+- **A Fi mount from the tray** gets "Fi keeper A" and "Fi keeper B" straight
+  away (new, or the existing ones), so each side can be colored on its own,
+  in the editor and by customers.
+- This refines M4f-1's "kept explicit rather than auto-creating parts": it
+  is still the maker's explicit choice, one select away.
+
 ## Respecting other people's work
 
 The app was inspired by one company's tool, but the repo contains no

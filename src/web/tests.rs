@@ -1795,3 +1795,50 @@ async fn trying_colors_on_the_editors_drawing() {
         saved
     );
 }
+
+#[tokio::test]
+async fn a_fi_mounts_two_keepers_get_parts_of_their_own() {
+    use crate::component_rows::ComponentRow;
+    let (app, db) = setup().await;
+    let collar = db
+        .list_templates()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|t| {
+            t.item.build.is_some()
+                && t.item.zone("Tip").is_some()
+                && t.item.zone("Keeper").is_some()
+        })
+        .expect("the two-tone collar example");
+    let (id, saved) = (collar.id.0, collar.item);
+    assert!(saved.zone("Fi keeper A").is_none());
+    let mut rows = ComponentRow::of(saved.build.as_ref().unwrap());
+    let uri = format!("/templates/{id}/shapes");
+
+    // From the tray: each keeper offers (and has) a new part of its own.
+    let body = shapes_form(&[], &components_form(&rows)) + "&add_component=fi_mount";
+    let page = post(&app, &uri, &body).await.html;
+    assert!(
+        page.contains(
+            r#"<option value="new:Fi keeper A" selected>New part “Fi keeper A”</option>"#
+        )
+    );
+    assert!(
+        page.contains(
+            r#"<option value="new:Fi keeper B" selected>New part “Fi keeper B”</option>"#
+        )
+    );
+
+    // Saved: two new parts, so customers can color each side.
+    let n = crate::component_rows::add_component(&saved, &mut rows, "fi_mount", &[]).unwrap();
+    rows[n].at = "180".into();
+    let body = shapes_form(&[], &components_form(&rows)) + "&action=save";
+    assert!(post(&app, &uri, &body).await.location.is_some());
+    let after = db.get_template(TemplateId(id)).await.unwrap().item;
+    assert_eq!(after.zone("Fi keeper A").unwrap().palette, "Biothane");
+    assert!(after.zone("Fi keeper B").is_some());
+    let customer = get(&app, &format!("/try/{id}")).await.html;
+    assert!(customer.contains(r#"data-focus="part:Fi keeper A""#));
+    assert!(customer.contains(r#"data-focus="part:Fi keeper B""#));
+}

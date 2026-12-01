@@ -430,6 +430,16 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   painting` crosshair, clears selection), pointerdown paints when painting,
   Esc → `try_drop`. 193 tests. Firefox `ff/m5c.py`.
 
+- **New parts from component rows (Katiana, 2026-12-01: "the two sides of
+  the Fi mount need their own colors"):** `component_rows::NEW_PART`
+  ("new:Name") in a part select makes that part on save (strap's palette;
+  reused if it exists, made once if asked twice; empty name refused);
+  `own_part(template, name)`. Tray Fi mount keepers default to "Fi keeper
+  A"/"Fi keeper B" (existing or new). `part_options(template, chosen,
+  suggested)` offers "New part “X”" (Fi keeper A/B, "Strap B" for a
+  strap's second part, else the row's label; slots "label" or "label
+  slot"). 195 tests.
+
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking
 Claude to recolor the brand's product photos with colors from its chart.
