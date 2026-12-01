@@ -17,6 +17,9 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
 - Build in **milestones**. After each one, explain what was built and why, in
   terms I could repeat in an interview. Don't race ahead to the next milestone
   without checking in.
+- **Milestone names: M#letter only** (M5a, M5b, M5c…). If a step needs
+  splitting, take the next letter; never "M5a-1" or "M4g-2" style
+  (Katiana, 2026-12-01).
 - Keep code idiomatic and well-commented, with unit tests for logic.
 - Commit at the end of each milestone with a clear message.
 - **JS is fine for presentation, but keep the logic in Rust** (server
@@ -383,6 +386,12 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   backed up to `visualizer.db.before-m4g3`, migrated to 6, copies 8, 9, 10,
   12 + design 11 "Fi Kepper" (made via forms, scratchpad `convert.py`).
   181 tests. Next: M5 (customer view).
+
+- **Hole-on-the-tip fix (2026-12-01):** `Build::overhangs` measures "on the
+  strap" against the straight part only (length minus the point, w×0.9, or
+  the rounded end, w/2), so `keep_on_strap` slides holes off a pointed tip.
+  Her collars 10 and 12 re-saved via POST /width (same width) to slide
+  theirs. 182 tests.
 
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking

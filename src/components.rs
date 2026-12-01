@@ -471,8 +471,19 @@ impl Build {
     /// For each component that must sit on the strap but doesn't: its index
     /// and how far it reaches before the strap's start and past its end.
     fn overhangs(&self) -> Vec<(usize, f64, f64)> {
+        // Things sit on the strap's straight part: not on a pointed tip
+        // or a rounded end (five holes at 1" used to end on the point).
+        let w = f64::from(self.width.mm());
         let length = self.components.iter().find_map(|p| match p.component {
-            Component::Strap { length, .. } => Some(f64::from(length)),
+            Component::Strap { length, end, .. } => {
+                let length = f64::from(length);
+                let tip = match end {
+                    StrapEnd::Square => 0.0,
+                    StrapEnd::Rounded => w / 2.0,
+                    StrapEnd::Pointed => (w * 0.9).min(length),
+                };
+                Some(length - tip)
+            }
             _ => None,
         });
         let Some(length) = length else {
@@ -1448,6 +1459,35 @@ mod tests {
             slots.clear();
         }
         assert_eq!(empty.pieces()[0].fill, Fill::Zone("Main".into()));
+    }
+
+    #[test]
+    fn nothing_sits_on_the_pointed_tip_or_the_rounded_end() {
+        // The classic collar at 1": its holes used to reach onto the point.
+        for width in StrapWidth::ALL {
+            for (two_tone, end_room) in [(false, 0.9), (true, 0.9)] {
+                let mut build = classic_collar(width, two_tone);
+                build.keep_on_strap();
+                let w = f64::from(width.mm());
+                let tip_starts = (360.0 - w * end_room).round() as u32;
+                let holes = build
+                    .components
+                    .iter()
+                    .position(|p| p.label == "Holes")
+                    .unwrap();
+                for (_, piece) in build
+                    .pieces_by_component()
+                    .into_iter()
+                    .filter(|(i, _)| *i == holes)
+                {
+                    let (_, _, right, _) = piece.shape.bounds();
+                    assert!(
+                        right <= tip_starts + 1,
+                        "{width:?}: hole ends at {right}, tip starts at {tip_starts}"
+                    );
+                }
+            }
+        }
     }
 
     fn all_builds(width: StrapWidth) -> Vec<(&'static str, Build)> {
