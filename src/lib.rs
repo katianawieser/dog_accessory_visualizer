@@ -23,4 +23,5 @@ pub mod photo_colors;
 pub mod photos;
 pub mod render;
 pub mod starters;
+pub mod trying;
 pub mod web;

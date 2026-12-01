@@ -25,6 +25,7 @@ pub mod forms;
 mod palettes;
 mod photos;
 mod templates;
+mod trying;
 
 #[cfg(test)]
 mod tests;
@@ -79,6 +80,9 @@ pub fn router(state: AppState) -> Router {
             post(templates::shapes_preview),
         )
         .route("/templates/{id}/delete", post(templates::delete))
+        // The customer view (M5): read-only, its own layout.
+        .route("/try", get(trying::list))
+        .route("/try/{id}", get(trying::show))
         // Component designs (M4g): the template editor in design mode.
         .route("/components", get(designs::list).post(designs::create))
         .route("/components/{id}", get(templates::edit))

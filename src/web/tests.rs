@@ -1630,3 +1630,83 @@ async fn placing_your_own_component_on_a_template() {
             .contains("can&#39;t be deleted while these templates use it: Fi collar")
     );
 }
+
+// --- The customer view (M5a) ---
+
+#[tokio::test]
+async fn customers_see_only_ready_templates() {
+    let (app, db) = setup().await;
+    // A draft (a blank template has no parts) and a component design.
+    post(
+        &app,
+        "/templates",
+        "name=Draft+one&start=blank&width=100&height=100&strap_palette=Biothane&hardware_palette=Hardware+finish&strap_width=5%2F8",
+    )
+    .await;
+    post(&app, "/components", "name=My+charm&strap_width=5%2F8").await;
+    let list = get(&app, "/try").await.html;
+    assert!(list.contains("Leash: two tone"));
+    assert!(!list.contains("Draft one") && !list.contains("My charm"));
+    assert!(!list.contains(r#"href="/components""#), "no maker menu");
+
+    // Drafts and designs aren't found by address either.
+    let ids: Vec<i64> = db
+        .list_templates()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|t| t.item.name == "Draft one")
+        .map(|t| t.id.0)
+        .collect();
+    assert_eq!(
+        get(&app, &format!("/try/{}", ids[0])).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let design = db.list_designs().await.unwrap()[0].0.id.0;
+    assert_eq!(
+        get(&app, &format!("/try/{design}")).await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn tap_a_color_then_a_part_on_the_customer_page() {
+    let (app, _db) = setup().await;
+    let page = get(&app, &format!("/try/{LEASH_TWO_TONE}")).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.html.contains("Tap a color</strong>, then tap a part"));
+    assert!(page.html.contains("Colors on screen are approximate"));
+    // Colors are links that put them in hand; parts in the drawing are links.
+    assert!(page.html.contains(&format!(
+        r#"href="/try/{LEASH_TWO_TONE}?palette=Biothane&#38;pick=Juniper""#
+    )));
+    assert!(page.html.contains(r#"class="tap" aria-label="Strap: "#));
+    // Out of stock: shown, not a link.
+    assert!(
+        page.html
+            .contains(r#"<span class="swatch-button unavailable">"#)
+    );
+
+    // With Juniper in hand, the hint changes.
+    let picked = format!("/try/{LEASH_TWO_TONE}?palette=Biothane&pick=Juniper");
+    let page = get(&app, &picked).await.html;
+    assert!(page.contains("Now tap a part</strong> to make it Juniper."));
+    assert!(page.contains(r#"class="swatch-button picked" aria-current="true""#));
+
+    // Tap the strap: painted, back to a clean address that keeps it all.
+    let reply = get(&app, &format!("{picked}&tap=Strap")).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let painted =
+        format!("/try/{LEASH_TWO_TONE}?part%3AStrap=Juniper&palette=Biothane&pick=Juniper");
+    assert_eq!(reply.location, Some(painted.clone()));
+    let page = get(&app, &painted).await.html;
+    assert!(page.contains(r#"aria-label="Strap: Juniper""#));
+
+    // Hardware doesn't come in Juniper: said so, nothing changes.
+    let page = get(&app, &format!("{painted}&tap=Hardware")).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(
+        page.html
+            .contains("Hardware doesn&#39;t come in Juniper. It comes in: Silver")
+    );
+}

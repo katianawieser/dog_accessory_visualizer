@@ -223,3 +223,24 @@ li.part-row select { padding-right: 1.8rem; background-position: center right 0.
 /* Component designs (M4g): the reference strap behind a design. */
 svg .reference rect { fill: #d9d4ca; fill-opacity: 0.6; stroke: #b5afa3; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
 svg .reference line { stroke: var(--pico-primary); stroke-width: 1px; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+
+/* The customer view (M5): drawing beside the colors on wide screens. */
+.try { display: grid; gap: 1.5rem; }
+@media (min-width: 900px) {
+  .try { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+  .try-drawing { position: sticky; top: 1rem; }
+}
+.try .drawing { background: var(--viz-muted-bg); border-radius: var(--pico-border-radius); padding: 0.75rem; }
+.try .drawing svg { display: block; width: 100%; height: auto; max-height: 60vh; }
+.try .drawing a.tap path { cursor: pointer; }
+.try .drawing a.tap:hover path, .try .drawing a.tap:focus path { stroke: var(--pico-primary); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.try-hint { margin-bottom: 0.5rem; }
+.try-message { padding: 0.5rem 0.75rem; border-left: 4px solid var(--pico-del-color); background: var(--pico-card-background-color); }
+.try-parts .example { color: var(--pico-muted-color); }
+.try-colors h2 { font-size: 1.05rem; margin: 0.5rem 0; }
+.swatches { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.swatches li { list-style: none; margin: 0; }
+.swatch-button { display: inline-block; padding: 0.3rem 0.5rem; border: 2px solid transparent; border-radius: var(--pico-border-radius); text-decoration: none; color: inherit; }
+.swatch-button:hover { border-color: var(--pico-muted-border-color); }
+.swatch-button.picked { border-color: var(--pico-primary); background: var(--pico-primary-focus); }
+.swatch-button.unavailable { opacity: 0.5; }

@@ -707,6 +707,41 @@ harness later would need several).
   the starters'; all four are "Ready". The originals are untouched for her
   to compare and delete.
 
+## The customer view: tap a color, tap a part (M5)
+
+Split (Katiana, 2026-12-01; milestones are named M#letter from now on):
+M5a the page itself, server-rendered; M5b a small script so taps don't
+reload; M5c the same tap-to-color on the editor's drawing (her choice).
+
+### M5a: the whole state in the address
+
+- **`/try` and `/try/{id}`**, with their own layout (no maker menu), so
+  the customer side can go online later on its own. Only templates with no
+  problems are listed or found (drafts and component designs are 404).
+- **State in the link:** `?part:Strap=Cherry&palette=Biothane&pick=Juniper`
+  (`trying::Trial`, pure). Every tap is a plain link, so it works without
+  JavaScript; the back button undoes a tap; copying the address shares the
+  combination. Names, not ids: readable, and the model already maps part →
+  color by name. Stale names in an old link are skipped (the example color
+  shows), never an error.
+- **Tap a color, then a part:** the color stays in hand so it can go on
+  several parts; tapping it again puts it down. A part is tapped in the
+  drawing (each colorable piece is an SVG link, `render::svg_with_links`,
+  named for screen readers) or by its name in the list (bigger target on a
+  phone). `tap=<part>` paints and redirects to the clean address (Post/
+  Redirect/Get for a GET that changes the page state), or shows why not in
+  the customer's words: "Hardware doesn't come in Juniper. It comes in:
+  Silver, Brass, Black." / "Rose is out of stock right now".
+- **Never grey:** parts the customer hasn't chosen show the example colors,
+  marked "example" in the list, so "which color goes where" is always
+  spelled out per part (a lesson from her manual approach).
+- Colors are grouped by the palettes the template's parts use (strap
+  colors before hardware); out-of-stock colors are shown but not tappable;
+  "Colors on screen are approximate" is on the page.
+- Checked in Firefox on a copy of her database with real clicks.
+  Gotcha: her database's recent changes were still in `visualizer.db-wal`;
+  a copy must take the `-wal` and `-shm` files too.
+
 ## Respecting other people's work
 
 The app was inspired by one company's tool, but the repo contains no

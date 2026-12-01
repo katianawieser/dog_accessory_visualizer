@@ -393,6 +393,22 @@ paste it onto the page, drag it onto the leash) that is bulky and confusing.
   Her collars 10 and 12 re-saved via POST /width (same width) to slide
   theirs. 182 tests.
 
+- **M5 split (Katiana, 2026-12-01):** M5a customer page (no JS), M5b script
+  so taps don't reload + phone check, M5c tap-to-color on the editor's
+  drawing too (her choice).
+- **M5a done:** `src/trying.rs` (pure): `Trial {picked: Option<(palette,
+  color)>, chosen: Vec<(part, color)>}`, `from_query`/`to_pairs`
+  (`part:<Part>=Color`, `palette`, `pick`), `pick` (toggle), `tap` (Err in
+  customer words: no color yet / "X doesn't come in Y. It comes in: …" /
+  out of stock), `design` (starter + choices that still fit), `is_chosen`,
+  `is_picked`; `palettes_used`, `ready`. `render::svg_with_links(…, link)`
+  wraps zone paths in `<a class="tap" aria-label>`. `web/trying.rs`: GET
+  /try (ready templates), /try/{id} (404 for drafts/designs; `tap=` →
+  303 clean address or message), own `customer_base.html`, `try_list.html`,
+  `try.html`; maker nav "Customer view". Askama escapes `&` in hrefs as
+  `&#38;`. 190 tests. Firefox (`ff/try.py`). Copying her db: take
+  `-wal`/`-shm` too.
+
 ## Lessons from the manual approach (Katiana's earlier chat, pasted 2026-11-20)
 She was choosing a custom collar order from a small biothane brand by asking
 Claude to recolor the brand's product photos with colors from its chart.

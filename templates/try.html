@@ -1,0 +1,39 @@
+{% extends "customer_base.html" %}
+{% block title %}{{ name }}{% endblock %}
+{% block content %}
+<nav aria-label="breadcrumb"><ul><li><a href="/try">Products</a></li><li>{{ name }}</li></ul></nav>
+<h1>{{ name }}</h1>
+
+<div class="try">
+  <section class="try-drawing" id="drawing">
+    <p class="try-hint" aria-live="polite">
+      {% if let Some(color) = picked %}<strong>Now tap a part</strong> to make it {{ color }}.
+      {% else %}<strong>Tap a color</strong>, then tap a part of the {{ name }}.{% endif %}
+    </p>
+    {% if let Some(message) = message %}<p class="try-message" role="alert">{{ message }}</p>{% endif %}
+    <div class="drawing">{{ svg|safe }}</div>
+    <ul class="zones try-parts">
+      {% for part in parts %}
+      <li><a href="{{ part.href }}" class="zone-name">{{ part.name }}</a>
+        {% if let Some(chip) = part.chip %}{% include "chip.html" %}{% else %}<em>no color</em>{% endif %}
+        {% if !part.chosen %}<small class="example">example</small>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    <p><small>Colors on screen are approximate: real material can look
+      different. This page's address keeps your colors, so you can bookmark
+      or share it. <a href="{{ start_over }}">Start over</a></small></p>
+  </section>
+
+  <section class="try-colors">
+    {% for palette in palettes %}
+    <h2>{{ palette.name }}</h2>
+    <ul class="swatches">
+      {% for color in palette.colors %}
+      {% let chip = color.chip %}
+      <li>{% if let Some(href) = color.href %}<a href="{{ href }}" class="swatch-button{% if color.picked %} picked{% endif %}"{% if color.picked %} aria-current="true"{% endif %}>{% include "chip.html" %}</a>{% else %}<span class="swatch-button unavailable">{% include "chip.html" %}</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% endfor %}
+  </section>
+</div>
+{% endblock %}

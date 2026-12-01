@@ -24,6 +24,27 @@ const OUTLINE: &str = "#2b2b2b";
 
 /// The whole SVG document for `template` colored by `design`.
 pub fn svg(template: &Template, design: &Design, palettes: &[Palette]) -> String {
+    drawing(template, design, palettes, None)
+}
+
+/// The same drawing with each colorable piece a link (M5): `link(part)` is
+/// where tapping that part goes, so "tap a part" works without JavaScript.
+/// Each link is named for the part, for screen readers and keyboards.
+pub fn svg_with_links(
+    template: &Template,
+    design: &Design,
+    palettes: &[Palette],
+    link: &dyn Fn(&str) -> String,
+) -> String {
+    drawing(template, design, palettes, Some(link))
+}
+
+fn drawing(
+    template: &Template,
+    design: &Design,
+    palettes: &[Palette],
+    link: Option<&dyn Fn(&str) -> String>,
+) -> String {
     let mut out = String::new();
     // `write!` into a String can't fail, hence the `let _`.
     let _ = write!(
@@ -71,6 +92,15 @@ pub fn svg(template: &Template, design: &Design, palettes: &[Palette]) -> String
                     Some(s) => (s.hex.as_str(), s.name.as_str()),
                     None => (UNPAINTED, "no color yet"),
                 };
+                if let Some(link) = link {
+                    let _ = write!(
+                        out,
+                        r#"<a href="{href}" class="tap" aria-label="{zone}: {color}">"#,
+                        href = escape(&link(zone)),
+                        zone = escape(zone),
+                        color = escape(color_name),
+                    );
+                }
                 // The tooltip/accessible name reads "Tip: Lilac".
                 let _ = write!(
                     out,
@@ -79,6 +109,9 @@ pub fn svg(template: &Template, design: &Design, palettes: &[Palette]) -> String
                     color = escape(color_name),
                     paint = paint(fill),
                 );
+                if link.is_some() {
+                    out.push_str("</a>");
+                }
             }
             Fill::Fixed(hex) => {
                 let _ = write!(
@@ -433,5 +466,28 @@ mod tests {
         // Its dark edge comes first, doesn't take clicks, and isn't numbered.
         assert!(svg.contains(r##"<path class="ring-edge" d="M108 300A12 12 0 1 1 132 300A12 12 0 1 1 108 300Z" fill="none" stroke="#2b2b2b" stroke-width="5" stroke-linejoin="round" pointer-events="none"/>"##));
         assert_eq!(svg.matches("data-piece=").count(), template.pieces.len());
+    }
+
+    #[test]
+    fn parts_can_be_links_for_tapping() {
+        let (template, design, palettes) = (
+            crate::fixtures::collar(),
+            Design::new(),
+            crate::demo::palettes(),
+        );
+        let svg = svg_with_links(&template, &design, &palettes, &|part| {
+            format!("?tap={part}&x=<\"1\">")
+        });
+        assert!(svg.contains(r#"<a href="?tap=Strap&amp;x=&lt;&quot;1&quot;&gt;" class="tap" aria-label="Strap: no color yet"><path class="zone""#));
+        // Fixed-color pieces (holes) aren't links.
+        let links = svg.matches("<a ").count();
+        let zones = svg.matches(r#"class="zone""#).count();
+        assert_eq!(links, zones);
+        assert!(
+            !svg_with_links(&template, &design, &palettes, &|_| String::new())
+                .contains(r#"<a href="" class="tap"><path class="fixed""#)
+        );
+        // The plain drawing has no links.
+        assert!(!super::svg(&template, &design, &palettes).contains("<a "));
     }
 }

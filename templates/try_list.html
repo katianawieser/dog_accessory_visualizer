@@ -1,0 +1,19 @@
+{% extends "customer_base.html" %}
+{% block title %}Choose a product{% endblock %}
+{% block content %}
+<hgroup>
+  <h1>Choose a product</h1>
+  <p>Then tap a color and tap a part to see it in that color.</p>
+</hgroup>
+{% if cards.is_empty() %}
+<p><em>Nothing to try yet.</em></p>
+{% endif %}
+<div class="template-grid">
+  {% for card in cards %}
+  <article class="template-card">
+    <header><a href="{{ card.href }}"><strong>{{ card.name }}</strong></a></header>
+    <a href="{{ card.href }}" class="drawing" aria-label="Try colors on {{ card.name }}">{{ card.svg|safe }}</a>
+  </article>
+  {% endfor %}
+</div>
+{% endblock %}
